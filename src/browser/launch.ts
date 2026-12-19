@@ -7,6 +7,7 @@ export interface LaunchedContext {
   context: BrowserContext;
   page: Page;
   cdp: CDPSession;
+  ownsBrowser: boolean;
 }
 
 export async function launchContext(opts: {
@@ -15,6 +16,7 @@ export async function launchContext(opts: {
   headless?: boolean;
   browser?: Browser;
 }): Promise<LaunchedContext> {
+  const ownsBrowser = !opts.browser;
   const browser = opts.browser ?? await chromium.launch({
     headless: opts.headless ?? true,
     args: [
@@ -24,12 +26,28 @@ export async function launchContext(opts: {
     ],
   });
 
-  // For cold runs we intentionally do not restore IndexedDB from storageState to reduce state carryover.
-  // storageState JSON still contains cookies/localStorage; IndexedDB rehydration is controlled by Playwright option.
+  // Klack does not use IndexedDB. By default we strip IndexedDB from storageState to reduce carryover.
   const sw = opts.config.serviceWorkers ?? (opts.config.runMode === 'cold' ? 'block' : 'allow');
+  let storageState: any = undefined;
+  if (opts.storageStatePath) {
+    if (opts.config.keepStorageIndexedDb) {
+      storageState = opts.storageStatePath;
+    } else {
+      const fs = await import('node:fs/promises');
+      try {
+        const raw = JSON.parse(await fs.readFile(opts.storageStatePath, 'utf8'));
+        if (Array.isArray(raw.origins)) {
+          raw.origins = raw.origins.map((o: any) => ({ ...o, indexedDB: undefined }));
+        }
+        storageState = raw;
+      } catch {
+        storageState = opts.storageStatePath;
+      }
+    }
+  }
   const context = await browser.newContext({
     viewport: opts.config.viewport,
-    ...(opts.storageStatePath ? { storageState: opts.storageStatePath } : {}),
+    ...(storageState ? { storageState } : {}),
     serviceWorkers: sw,
     ignoreHTTPSErrors: false,
   });
@@ -44,7 +62,7 @@ export async function launchContext(opts: {
   const cdp = await context.newCDPSession(page);
   await applyNetworkThrottling(cdp, opts.config);
 
-  return { browser, context, page, cdp };
+  return { browser, context, page, cdp, ownsBrowser };
 }
 
 export async function applyNetworkThrottling(cdp: CDPSession, config: BenchmarkConfig): Promise<void> {
@@ -75,5 +93,7 @@ export async function applyNetworkThrottling(cdp: CDPSession, config: BenchmarkC
 
 export async function closeContext(ctx: LaunchedContext): Promise<void> {
   await ctx.context.close().catch(() => {});
-  await ctx.browser.close().catch(() => {});
+  if (ctx.ownsBrowser) {
+    await ctx.browser.close().catch(() => {});
+  }
 }

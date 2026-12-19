@@ -53,6 +53,7 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   });
   const browserVersion = sharedBrowser.version();
   const startedAt = nowIso();
+  try {
 
   console.log(`\nRun ${runId}`);
   console.log(`Scenarios: ${scenarios.join(', ')}`);
@@ -159,9 +160,11 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   console.log(`\nResults saved to: ${runDir}`);
   console.log(`Report: ${reportPath}`);
   console.log(`Latest report: ${latestPath}`);
-  await sharedBrowser.close().catch(() => {});
 
   return { runId, runDir, metadata, comparison };
+  } finally {
+    await sharedBrowser.close().catch(() => {});
+  }
 }
 
 function iterationOrder(alternating: boolean, iterationIndex: number): EnvironmentName[] {
