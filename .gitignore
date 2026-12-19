@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.local
+playwright/.auth/
+results/
+!results/.gitkeep
+*.log
+.DS_Store
+coverage/
+test-results/
+playwright-report/

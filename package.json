@@ -1,0 +1,34 @@
+{
+  "name": "performance-benchmark",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first performance benchmarking and reporting system for authenticated web apps",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "auth:baseline": "tsx src/cli/index.ts auth --env baseline",
+    "auth:optimized": "tsx src/cli/index.ts auth --env optimized",
+    "benchmark": "tsx src/cli/index.ts benchmark",
+    "report": "tsx src/cli/index.ts report",
+    "compare": "tsx src/cli/index.ts compare",
+    "validate": "tsx src/cli/index.ts validate"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "dotenv": "^16.4.7",
+    "playwright": "^1.52.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  }
+}

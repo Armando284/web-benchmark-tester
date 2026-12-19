@@ -1,0 +1,109 @@
+import type { Page } from 'playwright';
+import { NetworkCollector, diffNetworkSummary, summarizeEndpoint, sum } from '../collectors/network.js';
+import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
+import { collectMemoryMetrics } from '../collectors/memory.js';
+import { waitForNetworkQuiesce, readHistoryTotal } from '../browser/helpers.js';
+import type { CDPSession } from 'playwright';
+import type { MetricValue, NetworkSummary, ScenarioIterationResult, ScenarioName, EnvironmentName, RunMode, BenchmarkConfig } from '../types/index.js';
+import { nowIso } from '../utils/time.js';
+
+export interface ScenarioContext {
+  page: Page;
+  cdp: CDPSession;
+  network: NetworkCollector;
+  scenario: ScenarioName;
+  environment: EnvironmentName;
+  iteration: number;
+  runMode: RunMode;
+}
+
+export function baseResult(ctx: ScenarioContext): ScenarioIterationResult {
+  return {
+    scenario: ctx.scenario,
+    environment: ctx.environment,
+    iteration: ctx.iteration,
+    runMode: ctx.runMode,
+    timestamp: nowIso(),
+    success: false,
+    metrics: [],
+    notes: [],
+  };
+}
+
+export async function captureActionMetrics(opts: {
+  page: Page;
+  cdp: CDPSession;
+  network: NetworkCollector;
+  action: () => Promise<void>;
+  extra?: () => Promise<MetricValue[]>;
+}): Promise<{ metrics: MetricValue[]; network: NetworkSummary; notes: string[] }> {
+  const notes: string[] = [];
+  const beforeNet = opts.network.snapshot();
+  const beforeLongTasks = await snapshotLongTaskCount(opts.page);
+  const startMem = await collectMemoryMetrics(opts.page, opts.cdp);
+
+  await opts.action();
+
+  const afterMem = await collectMemoryMetrics(opts.page, opts.cdp);
+  const afterNet = opts.network.snapshot();
+  const netDelta = diffNetworkSummary(afterNet, beforeNet);
+  const longTaskDelta = await collectLongTaskDelta(opts.page, beforeLongTasks, '');
+  const extra = opts.extra ? await opts.extra() : [];
+
+  // include heap delta as informational metric when available
+  const startHeap = startMem.find((m) => m.name === 'jsHeapUsedMB')?.value;
+  const endHeap = afterMem.find((m) => m.name === 'jsHeapUsedMB')?.value;
+  const heapDelta: MetricValue[] = [];
+  if (typeof startHeap === 'number' && typeof endHeap === 'number') {
+    heapDelta.push({
+      name: 'jsHeapDeltaMB',
+      value: endHeap - startHeap,
+      unit: 'MB',
+      collectionMethod: 'delta of performance.memory.usedJSHeapSize',
+      reliability: 'medium',
+      limitation: 'Heap delta can be noisy due to GC timing.',
+    });
+  }
+
+  return {
+    metrics: [...longTaskDelta, ...afterMem, ...heapDelta, ...extra],
+    network: netDelta,
+    notes,
+  };
+}
+
+export function metric(name: string, value: number | null, unit: MetricValue['unit'], collectionMethod: string, reliability: MetricValue['reliability'], limitation?: string): MetricValue {
+  const m: MetricValue = { name, value, unit, collectionMethod, reliability };
+  if (limitation) m.limitation = limitation;
+  return m;
+}
+
+export async function collectReplyCountAndQuiesce(opts: {
+  page: Page;
+  config: BenchmarkConfig;
+  network: NetworkCollector;
+  actionStartWallMs: number;
+}): Promise<{ metrics: MetricValue[]; notes: string[] }> {
+  const notes: string[] = [];
+  const metrics: MetricValue[] = [];
+  const quietMs = opts.config.networkQuiesceMs ?? 1500;
+  const q = await waitForNetworkQuiesce(opts.page, () => opts.network.lastActivityAt(), quietMs, Math.min(opts.config.timeoutMs, 15000));
+  metrics.push(metric('networkQuiesceMs', q.waitedMs, 'ms', `Time until no network activity for ${quietMs}ms after action`, q.quiesced ? 'medium' : 'low', q.quiesced ? 'Network quiesce is a proxy for deferred background requests settling; not proof of app-level completion.' : `Did not quiesce within timeout (waited ${q.waitedMs}ms).`));
+  metrics.push(metric('networkQuiesced', q.quiesced ? 1 : 0, 'count', 'Boolean-as-count for network quiesce', 'medium'));
+
+  const records = opts.network.recordsSince(opts.actionStartWallMs);
+  const reply = summarizeEndpoint(records.filter(r => /\/reply-counts(\?|$)/.test(r.url)));
+  metrics.push(metric('replyCountRequests', reply.count, 'count', 'CDP requests matching /reply-counts during action window', 'high'));
+  metrics.push(metric('replyCountFailedRequests', reply.failed, 'count', 'CDP failed/status>=400 requests matching /reply-counts', 'high'));
+  metrics.push(metric('replyCountTransferBytes', reply.transferBytes, 'bytes', 'CDP encodedDataLength sum for /reply-counts', 'medium'));
+  metrics.push(metric('replyCountDurationMs', reply.durationMs, 'ms', 'Sum of /reply-counts request durations (overlapping possible)', 'medium'));
+  const stSum = sum(reply.serverTimingDurationsMs);
+  metrics.push(metric('replyCountServerTimingDurMs', reply.serverTimingDurationsMs.length > 0 ? stSum : null, 'ms', 'Sum of parsed Server-Timing dur= values from /reply-counts responses', reply.serverTimingDurationsMs.length > 0 ? 'high' : 'low', reply.serverTimingDurationsMs.length > 0 ? 'Parsed from Server-Timing header (e.g. p-*;dur=...).' : 'No Server-Timing dur values observed on /reply-counts responses.'));
+
+  const historyTotal = await readHistoryTotal(opts.page, opts.config.selectors);
+  metrics.push(metric('historyTotalMessages', historyTotal, 'count', 'Text/attribute-derived count from selectors.historyTotal (if configured)', historyTotal === null ? 'low' : 'medium', historyTotal === null ? 'selectors.historyTotal not configured or not found.' : 'App-reported total; preferred over DOM node/message count in virtualized lists.'));
+
+  notes.push(`Network quiesce: ${q.quiesced ? 'yes' : 'no'} (${q.waitedMs}ms, quiet=${quietMs}ms).`);
+  if (reply.count > 0) notes.push(`Reply-count requests: ${reply.count}, failed=${reply.failed}, server-timing dur sum=${reply.serverTimingDurationsMs.length ? stSum : 'n/a'}ms.`);
+  return { metrics, notes };
+}

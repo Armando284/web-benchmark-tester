@@ -1,0 +1,200 @@
+import type { Insight, ScenarioComparison, ScenarioName } from '../types/index.js';
+
+function getMetric(sc: ScenarioComparison, name: string) {
+  return sc.metrics.find((m) => m.metricName === name);
+}
+
+function num(v: number | null | undefined): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+export function generateInsights(scenarios: ScenarioComparison[]): Insight[] {
+  const insights: Insight[] = [];
+  let id = 1;
+  const push = (i: Omit<Insight, 'id'>) => insights.push({ id: `insight-${id++}`, ...i });
+
+  for (const sc of scenarios) {
+    const ttfm = getMetric(sc, 'timeToFirstVisibleMessageMs');
+    const renderStable = getMetric(sc, 'timeToRenderingStableMs');
+    const totalReq = getMetric(sc, 'totalRequests');
+    const totalBytes = getMetric(sc, 'totalTransferBytes');
+    const jsBytes = getMetric(sc, 'jsTransferBytes');
+    const longTasks = getMetric(sc, 'longTaskCount');
+    const longTaskTotal = getMetric(sc, 'longTaskTotalMs');
+    const heap = getMetric(sc, 'jsHeapUsedMB');
+    const domNodes = getMetric(sc, 'domNodeCount');
+    const fps = getMetric(sc, 'fpsApprox');
+    const scrollDur = getMetric(sc, 'scrollOperationDurationMs');
+    const failed = getMetric(sc, 'failedRequests');
+    const messages = getMetric(sc, 'messagesRendered');
+    const cacheBenefit = getMetric(sc, 'cacheBenefitMs');
+
+    // Functional regression: faster but fewer messages
+    if (ttfm && messages && ttfm.verdict === 'improvement' && messages.verdict === 'regression') {
+      push({
+        scenario: sc.scenario,
+        evidence: [
+          `First-message latency improved (${fmt(ttfm)}) but rendered message count regressed (${fmt(messages)}).`,
+        ],
+        potentialBottleneck: 'Possible functional regression: faster render may reflect incomplete message loading or changed rendering behavior.',
+        recommendation: 'Verify message completeness manually and confirm scenario selectors/counting. Compare DOM snapshots and API responses for the same conversation.',
+        confidence: 'medium',
+        category: 'inconclusive',
+        priority: 'high',
+        isHypothesis: true,
+      });
+    }
+
+    // Network-heavy / API bottleneck
+    if (ttfm && totalReq && num(ttfm.optimized?.median) && num(totalReq.optimized?.median)) {
+      const highLatency = (ttfm.optimized?.median ?? 0) > 1000;
+      const manyReqs = (totalReq.optimized?.median ?? 0) > 50;
+      const bigPayload = num(totalBytes?.optimized?.median) && (totalBytes?.optimized?.median ?? 0) > 2_000_000;
+      if (highLatency && (manyReqs || bigPayload)) {
+        push({
+          scenario: sc.scenario,
+          evidence: [
+            `Optimized median time to first visible message is ${ttfm.optimized?.median} ms.`,
+            `Optimized median total requests: ${totalReq.optimized?.median}.`,
+            bigPayload ? `Optimized median transfer size: ${totalBytes?.optimized?.median} bytes.` : 'Transfer size not unusually large or not measured.',
+          ],
+          potentialBottleneck: 'Network/API overhead is a likely contributor to latency (many requests and/or large payloads).',
+          recommendation: 'Inspect network waterfall for chat/message endpoints, check payload sizes, batching, caching headers, and duplicate requests during conversation open.',
+          confidence: 'medium',
+          category: 'network',
+          priority: 'high',
+          isHypothesis: true,
+        });
+      }
+    }
+
+    // JS/long-task bottleneck
+    if (ttfm && longTasks && num(longTasks.optimized?.median) && (longTasks.optimized?.median ?? 0) >= 3) {
+      push({
+        scenario: sc.scenario,
+        evidence: [
+          `Optimized median long task count: ${longTasks.optimized?.median}.`,
+          num(longTaskTotal?.optimized?.median) ? `Optimized median long task total: ${longTaskTotal?.optimized?.median} ms.` : 'Long task total not available.',
+          num(ttfm.optimized?.median) ? `First visible message median: ${ttfm.optimized?.median} ms.` : 'First visible message not available.',
+        ],
+        potentialBottleneck: 'Main-thread JavaScript execution / long tasks may be blocking rendering or interaction.',
+        recommendation: 'Profile the scenario in Chrome Performance panel; look for long tasks during message render, heavy script evaluation, or expensive React/DOM updates.',
+        confidence: 'medium',
+        category: 'javascript',
+        priority: 'high',
+        isHypothesis: true,
+      });
+    }
+
+    // Rendering/DOM bottleneck for large conversations
+    if (sc.scenario === 'large-conversation' || sc.scenario === 'scroll-responsiveness') {
+      if (domNodes && num(domNodes.optimized?.median) && (domNodes.optimized?.median ?? 0) > 3000) {
+        push({
+          scenario: sc.scenario,
+          evidence: [`Optimized median DOM node count: ${domNodes.optimized?.median}.`],
+          potentialBottleneck: 'Large DOM size may increase layout, style, and paint cost.',
+          recommendation: 'Inspect DOM size for the conversation view; consider virtualization/windowing for long message histories if not already present.',
+          confidence: 'medium',
+          category: 'rendering',
+          priority: 'medium',
+          isHypothesis: true,
+        });
+      }
+      if (fps && num(fps.optimized?.median) && (fps.optimized?.median ?? 60) < 40) {
+        push({
+          scenario: sc.scenario,
+          evidence: [
+            `Optimized median approximate FPS during scroll: ${fps.optimized?.median}.`,
+            num(scrollDur?.optimized?.median) ? `Scroll operation duration median: ${scrollDur.optimized?.median} ms.` : 'Scroll duration not available.',
+            num(longTasks?.optimized?.median) ? `Long tasks during scenario median: ${longTasks.optimized?.median}.` : 'Long tasks not measured.',
+          ],
+          potentialBottleneck: 'Scroll responsiveness is limited; rendering or main-thread work may be causing frame drops.',
+          recommendation: 'Use Chrome Performance panel while scrolling; check for layout thrashing, expensive paint, large layers, or synchronous JS on scroll.',
+          confidence: 'medium',
+          category: 'rendering',
+          priority: 'high',
+          isHypothesis: true,
+        });
+      }
+    }
+
+    // Memory
+    if (heap && num(heap.optimized?.median) && (heap.optimized?.median ?? 0) > 200) {
+      push({
+        scenario: sc.scenario,
+        evidence: [`Optimized median JS heap used: ${heap.optimized?.median} MB.`],
+        potentialBottleneck: 'High JS heap usage may increase GC pressure and degrade responsiveness on lower-end devices.',
+        recommendation: 'Capture heap snapshots during the scenario; look for retained message objects, duplicated state, or detached DOM nodes.',
+        confidence: 'low',
+        category: 'memory',
+        priority: 'medium',
+        isHypothesis: true,
+      });
+    }
+
+    // Cache effectiveness
+    if (cacheBenefit && num(cacheBenefit.baseline?.median) && num(cacheBenefit.optimized?.median)) {
+      const b = cacheBenefit.baseline!.median as number;
+      const o = cacheBenefit.optimized!.median as number;
+      if (o <= 0 && b > 0) {
+        push({
+          scenario: sc.scenario,
+          evidence: [`Baseline cache benefit median: ${b} ms; optimized median: ${o} ms.`],
+          potentialBottleneck: 'Optimized build may not benefit from client-side caching/retained state as much as baseline (or measurement was inconclusive).',
+          recommendation: 'Verify whether conversation data/state is reused on revisit. Inspect network cache behavior and app state retention.',
+          confidence: 'low',
+          category: 'caching',
+          priority: 'medium',
+          isHypothesis: true,
+        });
+      }
+    }
+
+    // Failed requests
+    if (failed && num(failed.optimized?.median) && (failed.optimized?.median ?? 0) > 0) {
+      push({
+        scenario: sc.scenario,
+        evidence: [`Optimized median failed requests: ${failed.optimized?.median}.`],
+        potentialBottleneck: 'Failed requests can distort performance results and may indicate environment or functional issues.',
+        recommendation: 'Inspect failed request URLs/status codes. Re-run after confirming environment stability; exclude broken runs from conclusions.',
+        confidence: 'high',
+        category: 'network',
+        priority: 'high',
+        isHypothesis: false,
+      });
+    }
+
+    // Large JS payload
+    if (jsBytes && num(jsBytes.optimized?.median) && (jsBytes.optimized?.median ?? 0) > 2_000_000) {
+      push({
+        scenario: sc.scenario,
+        evidence: [`Optimized median JS transfer size: ${jsBytes.optimized?.median} bytes.`],
+        potentialBottleneck: 'Large JavaScript payload can increase parse/compile/execution cost, especially on mobile.',
+        recommendation: 'Review bundle composition and route-level code splitting; confirm no unnecessary JS is loaded for the conversation view.',
+        confidence: 'medium',
+        category: 'javascript',
+        priority: 'medium',
+        isHypothesis: true,
+      });
+    }
+  }
+
+  // de-duplicate by scenario+category+bottleneck
+  const seen = new Set<string>();
+  return insights.filter((i) => {
+    const k = `${i.scenario}|${i.category}|${i.potentialBottleneck}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).sort((a, b) => prio(a.priority) - prio(b.priority));
+}
+
+function fmt(m: { baseline?: { median: number | null } | null; optimized?: { median: number | null } | null; unit: string }): string {
+  const b = m.baseline?.median ?? null;
+  const o = m.optimized?.median ?? null;
+  return `${b ?? 'n/a'} ${m.unit} -> ${o ?? 'n/a'} ${m.unit}`;
+}
+
+function prio(p: Insight['priority']): number {
+  return p === 'high' ? 0 : p === 'medium' ? 1 : 2;
+}

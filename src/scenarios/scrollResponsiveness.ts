@@ -1,0 +1,63 @@
+import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, resolveScrollSelector } from '../browser/helpers.js';
+import { collectMemoryMetrics } from '../collectors/memory.js';
+import { diffNetworkSummary } from '../collectors/network.js';
+import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
+import { measureScrollResponsiveness } from '../collectors/responsiveness.js';
+import { metric, baseResult, type ScenarioContext } from './common.js';
+import type { BenchmarkConfig } from '../types/index.js';
+
+export async function runScrollResponsiveness(ctx: ScenarioContext, config: BenchmarkConfig) {
+  const result = baseResult(ctx);
+  const notes: string[] = [];
+  try {
+    const { conversationIndex, conversationName, scrollSteps, scrollDistancePx } = config.scenarios.scrollResponsiveness;
+    // Navigate to target conversation first
+    await clickConversation(ctx.page, config.selectors, conversationIndex, conversationName);
+    await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
+    await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 1000, timeoutMs: 15000 });
+
+    const beforeNet = ctx.network.snapshot();
+    const beforeLt = await snapshotLongTaskCount(ctx.page);
+    const t0 = Date.now();
+    const scrollSelector = await resolveScrollSelector(ctx.page, config.selectors);
+    const scroll = await measureScrollResponsiveness(ctx.page, {
+      scrollSelector,
+      steps: scrollSteps,
+      distancePx: scrollDistancePx,
+      delayMs: 60,
+    });
+    const t1 = Date.now();
+
+    const netDelta = diffNetworkSummary(ctx.network.snapshot(), beforeNet);
+    const ltDelta = await collectLongTaskDelta(ctx.page, beforeLt, '');
+    const memory = await collectMemoryMetrics(ctx.page, ctx.cdp);
+
+    // Responsiveness probe: can we execute a simple task after scroll?
+    const probeStart = Date.now();
+    await ctx.page.evaluate(() => 1 + 1);
+    const probeMs = Date.now() - probeStart;
+
+    for (const m of scroll.metrics) result.metrics.push(m);
+    result.metrics.push(metric('postScrollMainThreadProbeMs', probeMs, 'ms', 'Date.now around page.evaluate no-op after scroll', 'medium', 'Coarse responsiveness probe; not a full input-latency measurement.'));
+    const ltCount = ltDelta.find(m => m.name === 'LongTaskCount')?.value ?? null;
+    const ltTotal = ltDelta.find(m => m.name === 'LongTaskTotalMs')?.value ?? null;
+    result.metrics.push(metric('longTaskCount', typeof ltCount === 'number' ? ltCount : null, 'count', 'Long tasks during scroll window', 'medium'));
+    result.metrics.push(metric('longTaskTotalMs', typeof ltTotal === 'number' ? ltTotal : null, 'ms', 'Long task total during scroll window', 'medium'));
+    result.metrics.push(...ltDelta);
+    result.metrics.push(metric('totalRequests', netDelta.totalRequests, 'count', 'CDP network delta during scroll', 'high'));
+    result.metrics.push(metric('totalTransferBytes', netDelta.totalTransferBytes, 'bytes', 'CDP transfer bytes delta during scroll', 'medium'));
+    result.metrics.push(...memory);
+
+    notes.push(`Scroll scenario on conversation index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}: ${scrollSteps} steps x ${scrollDistancePx}px.`);
+    notes.push(`Scripted scroll wall time: ${t1 - t0}ms.`);
+    notes.push('FPS is approximate (rAF deltas). Main-thread probe is coarse.');
+    result.network = netDelta;
+    result.notes = notes;
+    result.success = true;
+    return result;
+  } catch (err) {
+    result.error = err instanceof Error ? err.message : String(err);
+    result.notes = notes;
+    return result;
+  }
+}

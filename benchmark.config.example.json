@@ -1,0 +1,28 @@
+{
+  "viewport": { "width": 1366, "height": 768 },
+  "iterations": { "warmup": 5, "measured": 20 },
+  "runMode": "cold",
+  "networkThrottling": "unthrottled",
+  "alternating": true,
+  "timeoutMs": 60000,
+  "selectors": {
+    "loginIndicator": "[data-testid='app-shell']",
+    "conversationList": "[data-testid='conversation-list']",
+    "conversationItem": "[data-testid='conversation-item']",
+    "messageContainer": "[data-testid='message-list']",
+    "message": "[data-testid='message-item']",
+    "loadingIndicator": "[data-testid='loading']",
+    "scrollContainer": "[data-testid='message-list']",
+    "composer": "[data-testid='composer-input']",
+    "sendButton": "[data-testid='send-button']",
+    "messageSkeleton": "",
+    "historyTotal": ""
+  },
+  "scenarios": {
+    "openConversation": { "conversationIndex": 0, "conversationName": "" },
+    "switchConversations": { "firstIndex": 0, "secondIndex": 1, "firstName": "", "secondName": "" },
+    "largeConversation": { "conversationIndex": 2, "conversationName": "", "scrollSteps": 10 },
+    "scrollResponsiveness": { "conversationIndex": 2, "conversationName": "", "scrollSteps": 20, "scrollDistancePx": 800 },
+    "returnToConversation": { "firstIndex": 0, "secondIndex": 1, "firstName": "", "secondName": "" }
+  }
+}

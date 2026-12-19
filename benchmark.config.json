@@ -1,0 +1,56 @@
+{
+  "viewport": {
+    "width": 1366,
+    "height": 768
+  },
+  "iterations": {
+    "warmup": 5,
+    "measured": 20
+  },
+  "runMode": "cold",
+  "networkThrottling": "unthrottled",
+  "alternating": true,
+  "timeoutMs": 60000,
+  "selectors": {
+    "loginIndicator": "[data-testid='sidebar-scroll']",
+    "conversationList": "[data-testid='sidebar-scroll']",
+    "conversationItem": "[data-testid='sidebar-scroll'] [data-channel-row] > button",
+    "messageContainer": "[data-testid='message-list']",
+    "message": "[data-testid='message-list'] article[data-message-id]",
+    "loadingIndicator": "",
+    "scrollContainer": "div.scrollbar-thin.overflow-y-auto.flex-1:not([data-testid='sidebar-scroll']):has([data-testid='message-list'])",
+    "composer": ".klack-composer[contenteditable='true']",
+    "sendButton": "button[aria-label='Send']",
+    "messageSkeleton": "div.scrollbar-thin.overflow-y-auto:not([data-testid='sidebar-scroll']) .animate-pulse",
+    "historyTotal": "[data-testid='conversation-total']"
+  },
+  "scenarios": {
+    "openConversation": {
+      "conversationIndex": 0,
+      "conversationName": "deployments"
+    },
+    "switchConversations": {
+      "firstIndex": 0,
+      "secondIndex": 1,
+      "firstName": "deployments",
+      "secondName": "kaia"
+    },
+    "largeConversation": {
+      "conversationIndex": 2,
+      "conversationName": "platform",
+      "scrollSteps": 10
+    },
+    "scrollResponsiveness": {
+      "conversationIndex": 2,
+      "conversationName": "platform",
+      "scrollSteps": 20,
+      "scrollDistancePx": 800
+    },
+    "returnToConversation": {
+      "firstIndex": 0,
+      "secondIndex": 1,
+      "firstName": "deployments",
+      "secondName": "kaia"
+    }
+  }
+}
