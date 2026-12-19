@@ -30,6 +30,19 @@ export class NetworkCollector {
   private requests = new Map<string, ReqInfo>();
   private started = false;
   private lastActivityTs = 0;
+  private ignorePatterns: RegExp[] = [];
+
+  setIgnoreUrlPatterns(patterns: string[]): void {
+    this.ignorePatterns = patterns.map((p) => new RegExp(p));
+  }
+
+  private shouldIgnore(url: string): boolean {
+    return this.ignorePatterns.some((re) => re.test(url));
+  }
+
+  private markActivity(url: string): void {
+    if (!this.shouldIgnore(url)) this.lastActivityTs = Date.now();
+  }
 
   async attach(cdp: CDPSession): Promise<void> {
     if (this.started) return;
@@ -43,7 +56,7 @@ export class NetworkCollector {
         startTime: e.timestamp,
         wallTimeMs: Date.now(),
       });
-      this.lastActivityTs = Date.now();
+      this.markActivity(e.request?.url ?? '');
     });
     cdp.on('Network.responseReceived', (e: any) => {
       const r = this.requests.get(e.requestId);
@@ -56,7 +69,7 @@ export class NetworkCollector {
         const st = headers['server-timing'] ?? headers['Server-Timing'] ?? headers['serverTiming'];
         if (typeof st === 'string') r.serverTiming = st;
       }
-      this.lastActivityTs = Date.now();
+      this.markActivity(e.response?.url ?? this.requests.get(e.requestId)?.url ?? '');
     });
     cdp.on('Network.loadingFinished', (e: any) => {
       const r = this.requests.get(e.requestId);
@@ -64,7 +77,7 @@ export class NetworkCollector {
         r.endTime = e.timestamp;
         r.encodedDataLength = e.encodedDataLength;
       }
-      this.lastActivityTs = Date.now();
+      this.markActivity(this.requests.get(e.requestId)?.url ?? '');
     });
     cdp.on('Network.loadingFailed', (e: any) => {
       const r = this.requests.get(e.requestId);
@@ -74,7 +87,7 @@ export class NetworkCollector {
       } else {
         this.requests.set(e.requestId, { url: '', method: 'GET', failed: true, endTime: e.timestamp, wallTimeMs: Date.now() });
       }
-      this.lastActivityTs = Date.now();
+      this.markActivity(this.requests.get(e.requestId)?.url ?? '');
     });
   }
 

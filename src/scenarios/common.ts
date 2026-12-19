@@ -88,7 +88,8 @@ export async function collectReplyCountAndQuiesce(opts: {
   const metrics: MetricValue[] = [];
   const quietMs = opts.config.networkQuiesceMs ?? 1500;
   const q = await waitForNetworkQuiesce(opts.page, () => opts.network.lastActivityAt(), quietMs, Math.min(opts.config.timeoutMs, 15000));
-  metrics.push(metric('networkQuiesceMs', q.waitedMs, 'ms', `Time until no network activity for ${quietMs}ms after action`, q.quiesced ? 'medium' : 'low', q.quiesced ? 'Network quiesce is a proxy for deferred background requests settling; not proof of app-level completion.' : `Did not quiesce within timeout (waited ${q.waitedMs}ms).`));
+  const quiesceSinceActionMs = Math.max(0, q.waitedMs - quietMs);
+  metrics.push(metric('networkQuiesceMs', quiesceSinceActionMs, 'ms', `Time from action end to network quiet window start (waited ${q.waitedMs}ms minus quiet window ${quietMs}ms)`, q.quiesced ? 'medium' : 'low', q.quiesced ? 'Network quiesce is a proxy for deferred background requests settling; not proof of app-level completion. Ignores configured URL patterns (presence/heartbeat/sse by default).' : `Did not quiesce within timeout (waited ${q.waitedMs}ms).`));
   metrics.push(metric('networkQuiesced', q.quiesced ? 1 : 0, 'count', 'Boolean-as-count for network quiesce', 'medium'));
 
   const records = opts.network.recordsSince(opts.actionStartWallMs);
@@ -100,10 +101,19 @@ export async function collectReplyCountAndQuiesce(opts: {
   const stSum = sum(reply.serverTimingDurationsMs);
   metrics.push(metric('replyCountServerTimingDurMs', reply.serverTimingDurationsMs.length > 0 ? stSum : null, 'ms', 'Sum of parsed Server-Timing dur= values from /reply-counts responses', reply.serverTimingDurationsMs.length > 0 ? 'high' : 'low', reply.serverTimingDurationsMs.length > 0 ? 'Parsed from Server-Timing header (e.g. p-*;dur=...).' : 'No Server-Timing dur values observed on /reply-counts responses.'));
 
+  const messagesReq = summarizeEndpoint(records.filter(r => /\/messages(\?|$)/.test(r.url)));
+  metrics.push(metric('messageRequests', messagesReq.count, 'count', 'CDP requests matching /messages during action window', 'high'));
+  metrics.push(metric('messageFailedRequests', messagesReq.failed, 'count', 'Failed/status>=400 /messages requests during action window', 'high'));
+  metrics.push(metric('messageTransferBytes', messagesReq.transferBytes, 'bytes', 'Transfer bytes for /messages requests during action window', 'medium'));
+  metrics.push(metric('messageDurationMs', messagesReq.durationMs, 'ms', 'Sum of /messages request durations during action window', 'medium'));
+  const msgStSum = sum(messagesReq.serverTimingDurationsMs);
+  metrics.push(metric('messageServerTimingDurMs', messagesReq.serverTimingDurationsMs.length > 0 ? msgStSum : null, 'ms', 'Sum of parsed Server-Timing dur= values from /messages responses', messagesReq.serverTimingDurationsMs.length > 0 ? 'high' : 'low', messagesReq.serverTimingDurationsMs.length > 0 ? 'Parsed from Server-Timing header (e.g. p-*;dur=...).' : 'No Server-Timing dur values observed on /messages responses.'));
+
   const historyTotal = await readHistoryTotal(opts.page, opts.config.selectors);
   metrics.push(metric('historyTotalMessages', historyTotal, 'count', 'Text/attribute-derived count from selectors.historyTotal (if configured)', historyTotal === null ? 'low' : 'medium', historyTotal === null ? 'selectors.historyTotal not configured or not found.' : 'App-reported total; preferred over DOM node/message count in virtualized lists.'));
 
-  notes.push(`Network quiesce: ${q.quiesced ? 'yes' : 'no'} (${q.waitedMs}ms, quiet=${quietMs}ms).`);
+  notes.push(`Network quiesce: ${q.quiesced ? 'yes' : 'no'} (${quiesceSinceActionMs}ms to quiet, quiet window=${quietMs}ms).`);
   if (reply.count > 0) notes.push(`Reply-count requests: ${reply.count}, failed=${reply.failed}, server-timing dur sum=${reply.serverTimingDurationsMs.length ? stSum : 'n/a'}ms.`);
+  if (messagesReq.count > 0) notes.push(`Message requests: ${messagesReq.count}, failed=${messagesReq.failed}, server-timing dur sum=${messagesReq.serverTimingDurationsMs.length ? msgStSum : 'n/a'}ms.`);
   return { metrics, notes };
 }

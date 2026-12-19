@@ -24,6 +24,7 @@ export interface SelectorConfig {
   sendButton: string;
   messageSkeleton?: string;
   historyTotal?: string;
+  conversationHeader?: string;
 }
 
 export interface ScenarioConfig {
@@ -48,6 +49,8 @@ export interface BenchmarkConfig {
   serviceWorkers?: 'block' | 'allow';
   networkQuiesceMs?: number;
   metadataNotes?: string[];
+  networkIgnoreUrlPatterns?: string[];
+  keepStorageIndexedDb?: boolean;
 }
 
 export type MetricUnit = 'ms' | 'bytes' | 'count' | 'fps' | 'MB' | 'score' | 'percent';
@@ -107,7 +110,7 @@ export interface MetricComparison {
   optimized: ScenarioSummaryStats | null;
   absoluteDifference: number | null; // optimized - baseline (median)
   percentChange: number | null; // negative means decrease
-  betterDirection: 'lower' | 'higher';
+  betterDirection: 'lower' | 'higher' | 'equal';
   verdict: 'improvement' | 'regression' | 'no-significant-change' | 'inconclusive';
   confidenceNote: string;
 }

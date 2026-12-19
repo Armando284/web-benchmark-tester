@@ -13,8 +13,9 @@ export async function launchContext(opts: {
   storageStatePath?: string;
   config: BenchmarkConfig;
   headless?: boolean;
+  browser?: Browser;
 }): Promise<LaunchedContext> {
-  const browser = await chromium.launch({
+  const browser = opts.browser ?? await chromium.launch({
     headless: opts.headless ?? true,
     args: [
       '--disable-background-timer-throttling',
@@ -23,6 +24,8 @@ export async function launchContext(opts: {
     ],
   });
 
+  // For cold runs we intentionally do not restore IndexedDB from storageState to reduce state carryover.
+  // storageState JSON still contains cookies/localStorage; IndexedDB rehydration is controlled by Playwright option.
   const sw = opts.config.serviceWorkers ?? (opts.config.runMode === 'cold' ? 'block' : 'allow');
   const context = await browser.newContext({
     viewport: opts.config.viewport,

@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, resolveScrollSelector } from '../browser/helpers.js';
+import { clickConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, resolveScrollSelector } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -12,7 +12,8 @@ export async function runScrollResponsiveness(ctx: ScenarioContext, config: Benc
   try {
     const { conversationIndex, conversationName, scrollSteps, scrollDistancePx } = config.scenarios.scrollResponsiveness;
     // Navigate to target conversation first
-    await clickConversation(ctx.page, config.selectors, conversationIndex, conversationName);
+    const clicked = await clickConversation(ctx.page, config.selectors, conversationIndex, conversationName);
+    await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, conversationName, config.timeoutMs);
     await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
     await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 1000, timeoutMs: 15000 });
 
@@ -25,6 +26,7 @@ export async function runScrollResponsiveness(ctx: ScenarioContext, config: Benc
       steps: scrollSteps,
       distancePx: scrollDistancePx,
       delayMs: 60,
+      direction: 'up',
     });
     const t1 = Date.now();
 
@@ -48,7 +50,11 @@ export async function runScrollResponsiveness(ctx: ScenarioContext, config: Benc
     result.metrics.push(metric('totalTransferBytes', netDelta.totalTransferBytes, 'bytes', 'CDP transfer bytes delta during scroll', 'medium'));
     result.metrics.push(...memory);
 
-    notes.push(`Scroll scenario on conversation index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}: ${scrollSteps} steps x ${scrollDistancePx}px.`);
+    const moved = scroll.metrics.find(m=>m.name==='scrollMovedPx')?.value;
+    if (typeof moved === 'number' && moved <= 0) {
+      throw new Error(`Scroll did not move (scrollMovedPx=${moved}). Check scrollContainer/direction; Klack history scrolls upward.`);
+    }
+    notes.push(`Scroll scenario on conversation index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}: ${scrollSteps} steps x ${scrollDistancePx}px (upward).`);
     notes.push(`Scripted scroll wall time: ${t1 - t0}ms.`);
     notes.push('FPS is approximate (rAF deltas). Main-thread probe is coarse.');
     result.network = netDelta;

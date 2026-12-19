@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages } from '../browser/helpers.js';
+import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange } from '../browser/helpers.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
@@ -9,7 +9,8 @@ async function visit(ctx: ScenarioContext, config: BenchmarkConfig, index: numbe
   const beforeNet = ctx.network.snapshot();
   const beforeLt = await snapshotLongTaskCount(ctx.page);
   const t0 = Date.now();
-  await clickConversation(ctx.page, config.selectors, index, name);
+  const clicked = await clickConversation(ctx.page, config.selectors, index, name);
+  await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, name, config.timeoutMs);
   await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
   const tFirst = Date.now();
   const stable = await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 800, timeoutMs: Math.min(config.timeoutMs, 15000) });

@@ -3,6 +3,10 @@ import type { SelectorConfig } from '../types/index.js';
 
 export async function waitForLogin(page: Page, selectors: SelectorConfig, timeoutMs: number): Promise<void> {
   await page.locator(selectors.loginIndicator).first().waitFor({ state: 'visible', timeout: timeoutMs });
+  // Also wait for at least one conversation item when the list selector is present; sidebar shell can mount before data loads.
+  if (selectors.conversationItem) {
+    await page.locator(selectors.conversationItem).first().waitFor({ state: 'visible', timeout: Math.min(timeoutMs, 15000) }).catch(() => {});
+  }
 }
 
 export async function isLoggedIn(page: Page, selectors: SelectorConfig): Promise<boolean> {
@@ -21,27 +25,88 @@ export async function getConversationItems(page: Page, selectors: SelectorConfig
   return items;
 }
 
-export async function clickConversation(page: Page, selectors: SelectorConfig, index: number, name?: string): Promise<void> {
+function escapeRegExp(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+export async function getCurrentConversationKey(page: Page, selectors: SelectorConfig): Promise<string | null> {
+  return page.evaluate(({ messageSel, headerSel }) => {
+    const first = document.querySelector(messageSel);
+    const msgId = first?.getAttribute('data-message-id') || null;
+    const header = headerSel ? (document.querySelector(headerSel)?.textContent || '').trim() : '';
+    return JSON.stringify({ msgId, header });
+  }, { messageSel: selectors.message, headerSel: selectors.conversationHeader || '' });
+}
+
+export async function clickConversation(page: Page, selectors: SelectorConfig, index: number, name?: string): Promise<{ clickedLabel: string | null; beforeKey: string | null }> {
   const items = await getConversationItems(page, selectors);
   const count = await items.count();
   if (count === 0) throw new Error(`No conversation items found using selector '${selectors.conversationItem}'.`);
+  const beforeKey = await getCurrentConversationKey(page, selectors);
+
   if (name) {
-    // Prefer exact/contains accessible name or text match when a name is provided.
-    const byName = page.locator(selectors.conversationItem, { hasText: name }).first();
-    if (await byName.count() > 0) {
-      await byName.click();
-      return;
+    const exact = new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, 'i');
+    // Try exact text match among candidates.
+    const n = await items.count();
+    for (let i = 0; i < n; i++) {
+      const item = items.nth(i);
+      const text = ((await item.textContent().catch(() => '')) || '').trim();
+      if (exact.test(text)) {
+        await item.click();
+        return { clickedLabel: text, beforeKey };
+      }
     }
-    // Fallback: try button/link role by name inside conversation list
-    const byRole = page.getByRole('button', { name, exact: false }).first();
-    if (await byRole.count() > 0) {
+    // Fallback: role button exact-ish inside the conversation list only.
+    const list = page.locator(selectors.conversationList).first();
+    const byRole = list.getByRole('button', { name: new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, 'i') }).first();
+    const roleCount = await byRole.count().catch(() => 0);
+    if (roleCount > 0) {
+      const text = ((await byRole.textContent().catch(() => '')) || '').trim();
       await byRole.click();
-      return;
+      return { clickedLabel: text, beforeKey };
     }
-    throw new Error(`Conversation named '${name}' not found using selector '${selectors.conversationItem}'.`);
+    throw new Error(`Conversation named '${name}' not found (exact match) using selector '${selectors.conversationItem}'.`);
   }
   if (index >= count) throw new Error(`Conversation index ${index} out of range (found ${count} items).`);
-  await items.nth(index).click();
+  const item = items.nth(index);
+  const label = ((await item.textContent().catch(() => '')) || '').trim() || null;
+  await item.click();
+  return { clickedLabel: label, beforeKey };
+}
+
+export async function waitForConversationChange(page: Page, selectors: SelectorConfig, beforeKey: string | null, expectedName: string | undefined, timeoutMs: number): Promise<void> {
+  // Prefer header change when configured.
+  if (selectors.conversationHeader && selectors.conversationHeader.trim()) {
+    const headerSel = selectors.conversationHeader as string;
+    const header = page.locator(headerSel).first();
+    if (expectedName) {
+      const exact = new RegExp(`^\\s*${escapeRegExp(expectedName)}\\s*$`, 'i');
+      await header.filter({ hasText: exact }).waitFor({ state: 'visible', timeout: timeoutMs }).catch(async () => {
+        // fallback: any header text change
+        await page.waitForFunction(({ sel, before }) => {
+          const h = (document.querySelector(sel)?.textContent || '').trim();
+          try { const b = before ? JSON.parse(before) : null; return h.length > 0 && h !== (b?.header || ''); } catch { return h.length > 0; }
+        }, { sel: headerSel, before: beforeKey }, { timeout: timeoutMs });
+      });
+      return;
+    }
+    await page.waitForFunction(({ sel, before }) => {
+      const h = (document.querySelector(sel)?.textContent || '').trim();
+      try { const b = before ? JSON.parse(before) : null; return h.length > 0 && h !== (b?.header || ''); } catch { return h.length > 0; }
+    }, { sel: headerSel, before: beforeKey }, { timeout: timeoutMs });
+    return;
+  }
+
+  // Fallback: wait for first message id to differ from before.
+  await page.waitForFunction(({ messageSel, before }) => {
+    const first = document.querySelector(messageSel);
+    const msgId = first?.getAttribute('data-message-id') || null;
+    if (!msgId) return false;
+    try {
+      const b = before ? JSON.parse(before) : null;
+      return msgId !== (b?.msgId || null);
+    } catch {
+      return true;
+    }
+  }, { messageSel: selectors.message, before: beforeKey }, { timeout: timeoutMs });
 }
 
 export async function waitForFirstVisibleMessage(page: Page, selectors: SelectorConfig, timeoutMs: number): Promise<void> {

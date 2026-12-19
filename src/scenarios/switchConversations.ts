@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages } from '../browser/helpers.js';
+import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -10,7 +10,8 @@ async function measureSwitch(ctx: ScenarioContext, config: BenchmarkConfig, targ
   const beforeLt = await snapshotLongTaskCount(ctx.page);
   const actionStartWallMs = Date.now();
   const t0 = Date.now();
-  await clickConversation(ctx.page, config.selectors, targetIndex, targetName);
+  const clicked = await clickConversation(ctx.page, config.selectors, targetIndex, targetName);
+  await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, targetName, config.timeoutMs);
   await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
   const tFirst = Date.now();
   const stable = await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 800, timeoutMs: Math.min(config.timeoutMs, 15000) });
@@ -28,7 +29,8 @@ export async function runSwitchConversations(ctx: ScenarioContext, config: Bench
   try {
     const { firstIndex, secondIndex, firstName, secondName } = config.scenarios.switchConversations;
     // ensure we start from first conversation
-    await clickConversation(ctx.page, config.selectors, firstIndex, firstName);
+    const firstClick = await clickConversation(ctx.page, config.selectors, firstIndex, firstName);
+    await waitForConversationChange(ctx.page, config.selectors, firstClick.beforeKey, firstName, config.timeoutMs);
     await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
     await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 800, timeoutMs: 10000 });
 

@@ -43,7 +43,15 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
     }
   }
 
-  const browserVersion = await getBrowserVersion();
+  const sharedBrowser = await chromium.launch({
+    headless: true,
+    args: [
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+    ],
+  });
+  const browserVersion = sharedBrowser.version();
   const startedAt = nowIso();
 
   console.log(`\nRun ${runId}`);
@@ -51,6 +59,7 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   console.log(`Mode: ${config.runMode}, warmup=${config.iterations.warmup}, measured=${config.iterations.measured}, alternating=${config.alternating}`);
   console.log(`Baseline: ${baseline.label} (${baseline.url})`);
   console.log(`Optimized: ${optimized.label} (${optimized.url})`);
+  console.log('NOTE: iterations share server-side state for the same authenticated user. Use separate users/data per environment when possible.');
 
   const baselineResult: EnvironmentRunResult = { environment: 'baseline', url: baseline.url, label: baseline.label, ...(baseline.commit ? { commit: baseline.commit } : {}), iterations: [] };
   const optimizedResult: EnvironmentRunResult = { environment: 'optimized', url: optimized.url, label: optimized.label, ...(optimized.commit ? { commit: optimized.commit } : {}), iterations: [] };
@@ -64,7 +73,7 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
       console.log(`  warmup ${i + 1}/${config.iterations.warmup} (${order.join(' then ')})`);
       for (const envName of order) {
         const target = envName === 'baseline' ? baseline : optimized;
-        const it = await runSingleIteration({ scenario, env: target, config, iteration: -(i + 1), warmup: true });
+        const it = await runSingleIteration({ scenario, env: target, config, iteration: -(i + 1), warmup: true, browser: sharedBrowser });
         // do not store warmups as measured results, but log failures
         if (!it.success) console.warn(`    WARN warmup ${envName} failed: ${it.error}`);
       }
@@ -75,7 +84,7 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
       console.log(`  measured ${i + 1}/${config.iterations.measured} (${order.join(' then ')})`);
       for (const envName of order) {
         const target = envName === 'baseline' ? baseline : optimized;
-        const it = await runSingleIteration({ scenario, env: target, config, iteration: i + 1, warmup: false });
+        const it = await runSingleIteration({ scenario, env: target, config, iteration: i + 1, warmup: false, browser: sharedBrowser });
         if (envName === 'baseline') baselineResult.iterations.push(it);
         else optimizedResult.iterations.push(it);
         const status = it.success ? 'ok' : `FAIL: ${it.error}`;
@@ -150,6 +159,7 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   console.log(`\nResults saved to: ${runDir}`);
   console.log(`Report: ${reportPath}`);
   console.log(`Latest report: ${latestPath}`);
+  await sharedBrowser.close().catch(() => {});
 
   return { runId, runDir, metadata, comparison };
 }
@@ -159,29 +169,26 @@ function iterationOrder(alternating: boolean, iterationIndex: number): Environme
   return iterationIndex % 2 === 0 ? ['baseline', 'optimized'] : ['optimized', 'baseline'];
 }
 
-async function getBrowserVersion(): Promise<string> {
-  const browser = await chromium.launch({ headless: true });
-  const version = browser.version();
-  await browser.close();
-  return version;
-}
-
 async function runSingleIteration(opts: {
   scenario: ScenarioName;
   env: RunTarget;
   config: BenchmarkConfig;
   iteration: number;
   warmup: boolean;
+  browser: import('playwright').Browser;
 }): Promise<ScenarioIterationResult> {
   const { scenario, env, config, iteration } = opts;
   const statePath = authStatePath(env.name);
-  const ctx = await launchContext({ storageStatePath: statePath, config, headless: true });
+  const ctx = await launchContext({ storageStatePath: statePath, config, headless: true, browser: opts.browser });
   const network = new NetworkCollector();
+  network.setIgnoreUrlPatterns(config.networkIgnoreUrlPatterns ?? []);
   try {
     await network.attach(ctx.cdp);
-    // Navigate to base URL and confirm login
-    await ctx.page.goto(env.url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
-    await waitForLogin(ctx.page, config.selectors, config.timeoutMs);
+    // For initial-load, let the scenario control navigation so we don't double-navigate.
+    if (scenario !== 'initial-load') {
+      await ctx.page.goto(env.url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
+      await waitForLogin(ctx.page, config.selectors, config.timeoutMs);
+    }
 
     const result = await runScenario(
       scenario,

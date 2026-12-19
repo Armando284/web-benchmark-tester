@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForLoadingToClear, waitForRenderingStable, countAllMessages } from '../browser/helpers.js';
+import { clickConversation, waitForFirstVisibleMessage, waitForLoadingToClear, waitForRenderingStable, countAllMessages, waitForConversationChange } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';

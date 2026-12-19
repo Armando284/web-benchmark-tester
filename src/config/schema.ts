@@ -25,6 +25,8 @@ export const selectorConfigSchema = z.object({
   messageSkeleton: z.string().default(''),
   // Optional selector/text source for total history count (e.g. data-testid='conversation-total').
   historyTotal: z.string().default(''),
+  // Optional selector for conversation header/title; used to confirm switch completed.
+  conversationHeader: z.string().default(''),
 });
 
 export const benchmarkConfigSchema = z.object({
@@ -54,6 +56,7 @@ export const benchmarkConfigSchema = z.object({
     sendButton: "[data-testid='send-button']",
     messageSkeleton: '',
     historyTotal: '',
+    conversationHeader: '',
   }),
   scenarios: z.object({
     openConversation: z.object({ conversationIndex: z.number().int().min(0).default(0), conversationName: z.string().optional() }).default({ conversationIndex: 0 }),
@@ -72,6 +75,8 @@ export const benchmarkConfigSchema = z.object({
   serviceWorkers: z.enum(['block','allow']).optional(),
   networkQuiesceMs: z.number().int().min(0).max(30000).default(1500),
   metadataNotes: z.array(z.string()).optional(),
+  networkIgnoreUrlPatterns: z.array(z.string()).default(['/presence', '/heartbeat', '/sse', 'eventsource']),
+  keepStorageIndexedDb: z.boolean().default(false),
 });
 
 export type BenchmarkConfigInput = z.input<typeof benchmarkConfigSchema>;

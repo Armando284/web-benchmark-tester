@@ -6,6 +6,7 @@ export interface ScrollMeasurementOptions {
   steps: number;
   distancePx: number;
   delayMs?: number;
+  direction?: 'up' | 'down';
 }
 
 export interface ScrollMeasurementResult {
@@ -23,7 +24,7 @@ export interface ScrollMeasurementResult {
  * FPS is approximate because it is based on rAF callbacks during the scripted scroll window.
  */
 export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasurementOptions): Promise<ScrollMeasurementResult> {
-  const result = await page.evaluate(async ({ scrollSelector, steps, distancePx, delayMs }) => {
+  const result = await page.evaluate(async ({ scrollSelector, steps, distancePx, delayMs, direction }) => {
     const el = document.querySelector(scrollSelector) as HTMLElement | null;
     if (!el) {
       return { error: `Scroll container not found: ${scrollSelector}` };
@@ -36,10 +37,12 @@ export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasur
     };
     requestAnimationFrame(raf);
 
+    const startScrollTop = el.scrollTop;
+    const signedDistance = direction === 'down' ? Math.abs(distancePx) : -Math.abs(distancePx);
     const start = performance.now();
     // trigger scroll in increments
     for (let i = 0; i < steps; i++) {
-      el.scrollBy({ top: distancePx, behavior: 'instant' as ScrollBehavior });
+      el.scrollBy({ top: signedDistance, behavior: 'instant' as ScrollBehavior });
       // small wait to let rendering happen; also keeps it repeatable
       await new Promise((r) => setTimeout(r, delayMs));
     }
@@ -62,12 +65,12 @@ export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasur
       maxFrameMs,
       fpsApprox,
       longFrameCount,
-      startScrollTop: 0,
+      startScrollTop,
       endScrollTop: el.scrollTop,
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
     };
-  }, { scrollSelector: opts.scrollSelector, steps: opts.steps, distancePx: opts.distancePx, delayMs: opts.delayMs ?? 60 });
+  }, { scrollSelector: opts.scrollSelector, steps: opts.steps, distancePx: opts.distancePx, delayMs: opts.delayMs ?? 60, direction: opts.direction ?? 'up' });
 
   if ((result as any).error) {
     const msg = (result as any).error as string;
@@ -82,6 +85,7 @@ export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasur
 
   const r = result as any;
   const limitation = 'Approximate FPS based on requestAnimationFrame callback deltas during a scripted scroll window; not a compositor-level frame metric. Results depend on system load.';
+  const movedPx = Math.abs((r.endScrollTop ?? 0) - (r.startScrollTop ?? 0));
   const metrics: MetricValue[] = [
     { name: 'scrollOperationDurationMs', value: r.durationMs, unit: 'ms', collectionMethod: 'performance.now around scripted scroll loop', reliability: 'high' },
     { name: 'fpsApprox', value: r.fpsApprox, unit: 'fps', collectionMethod: '1000/avg(rAF delta) during scroll', reliability: 'estimated', limitation },
@@ -89,6 +93,7 @@ export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasur
     { name: 'maxFrameMs', value: r.maxFrameMs, unit: 'ms', collectionMethod: 'max rAF delta during scroll', reliability: 'estimated', limitation },
     { name: 'longFrameCount', value: r.longFrameCount, unit: 'count', collectionMethod: 'count of rAF deltas > 50ms during scroll', reliability: 'estimated', limitation },
     { name: 'scrollFrameSampleCount', value: r.frameCount, unit: 'count', collectionMethod: 'rAF callback count during scroll', reliability: 'medium', limitation },
+    { name: 'scrollMovedPx', value: movedPx, unit: 'count', collectionMethod: 'abs(scrollTop end-start)', reliability: 'high', limitation: 'Confirms scroll actually moved; 0 means selector/direction likely wrong.' },
   ];
   return { metrics, details: { frameCount: r.frameCount, durationMs: r.durationMs, avgFrameMs: r.avgFrameMs, maxFrameMs: r.maxFrameMs } };
 }

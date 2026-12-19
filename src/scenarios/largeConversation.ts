@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, resolveScrollSelector } from '../browser/helpers.js';
+import { clickConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, resolveScrollSelector } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -15,7 +15,8 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     const beforeLt = await snapshotLongTaskCount(ctx.page);
     const actionStartWallMs = Date.now();
     const t0 = Date.now();
-    await clickConversation(ctx.page, config.selectors, conversationIndex, conversationName);
+    const clicked = await clickConversation(ctx.page, config.selectors, conversationIndex, conversationName);
+    await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, conversationName, config.timeoutMs);
     await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
     const tFirst = Date.now();
     const stable = await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 1500, timeoutMs: Math.min(config.timeoutMs, 30000) });
@@ -28,6 +29,7 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
       steps: scrollSteps,
       distancePx: 600,
       delayMs: 80,
+      direction: 'up',
     });
 
     const extra = await collectReplyCountAndQuiesce({ page: ctx.page, config, network: ctx.network, actionStartWallMs });
@@ -60,7 +62,11 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     if (scrollDur) result.metrics.push(metric('scrollOperationDurationMs', scrollDur.value, 'ms', scrollDur.collectionMethod, scrollDur.reliability));
 
     result.metrics.push(...extra.metrics);
-    notes.push(`Large conversation: index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}, scroll steps: ${scrollSteps}.`);
+    const moved = scroll.metrics.find(m=>m.name==='scrollMovedPx')?.value;
+    if (typeof moved === 'number' && moved <= 0) {
+      notes.push(`WARNING: scroll did not move (scrollMovedPx=${moved}). Scroll metrics may be invalid for this app/config.`);
+    }
+    notes.push(`Large conversation: index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}, scroll steps: ${scrollSteps} (upward).`);
     notes.push(`Rendering stability: ${stable.stable ? 'stable' : 'timed out'} (count ${stable.messageCount}, waited ${stable.waitedMs}ms).`);
     notes.push('Scroll metrics are approximate (rAF-based), not compositor-ground-truth FPS.');
     notes.push('For virtualized histories, prefer historyTotalMessages over DOM/message node counts.');

@@ -5,6 +5,9 @@
   "networkThrottling": "unthrottled",
   "alternating": true,
   "timeoutMs": 60000,
+  "networkQuiesceMs": 1500,
+  "networkIgnoreUrlPatterns": ["/presence", "/heartbeat", "/sse", "eventsource"],
+  "metadataNotes": [],
   "selectors": {
     "loginIndicator": "[data-testid='app-shell']",
     "conversationList": "[data-testid='conversation-list']",
@@ -16,7 +19,8 @@
     "composer": "[data-testid='composer-input']",
     "sendButton": "[data-testid='send-button']",
     "messageSkeleton": "",
-    "historyTotal": ""
+    "historyTotal": "",
+    "conversationHeader": ""
   },
   "scenarios": {
     "openConversation": { "conversationIndex": 0, "conversationName": "" },
