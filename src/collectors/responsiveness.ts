@@ -7,6 +7,7 @@ export interface ScrollMeasurementOptions {
   distancePx: number;
   delayMs?: number;
   direction?: 'up' | 'down';
+  settleMs?: number;
 }
 
 export interface ScrollMeasurementResult {
@@ -23,7 +24,19 @@ export interface ScrollMeasurementResult {
  * Scrolls a container in steps while sampling rAF frames.
  * FPS is approximate because it is based on rAF callbacks during the scripted scroll window.
  */
+const APP_OPENING_PIN_MS = 1600;
+
 export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasurementOptions): Promise<ScrollMeasurementResult> {
+  const settleMs = opts.settleMs ?? APP_OPENING_PIN_MS;
+  if (settleMs > 0) await page.waitForTimeout(settleMs);
+  // Cancel app opening anchor by sending a real wheel event (outside measured window).
+  try {
+    await page.hover(opts.scrollSelector);
+    await page.mouse.wheel(0, -1);
+    await page.waitForTimeout(50);
+  } catch {
+    // If hover fails, continue; measurement will still report movedPx.
+  }
   const result = await page.evaluate(async ({ scrollSelector, steps, distancePx, delayMs, direction }) => {
     const el = document.querySelector(scrollSelector) as HTMLElement | null;
     if (!el) {
@@ -86,14 +99,16 @@ export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasur
   const r = result as any;
   const limitation = 'Approximate FPS based on requestAnimationFrame callback deltas during a scripted scroll window; not a compositor-level frame metric. Results depend on system load.';
   const movedPx = Math.abs((r.endScrollTop ?? 0) - (r.startScrollTop ?? 0));
+  const scrollTopUnchanged = r.startScrollTop === r.endScrollTop;
   const metrics: MetricValue[] = [
     { name: 'scrollOperationDurationMs', value: r.durationMs, unit: 'ms', collectionMethod: 'performance.now around scripted scroll loop', reliability: 'high' },
-    { name: 'fpsApprox', value: r.fpsApprox, unit: 'fps', collectionMethod: '1000/avg(rAF delta) during scroll', reliability: 'estimated', limitation },
+    { name: 'fpsApprox', value: r.fpsApprox, unit: 'fps', collectionMethod: '1000/avg(rAF delta) during scroll', reliability: 'low', limitation: limitation + ' In headless/without compositor this can look fixed at ~60Hz.' },
     { name: 'avgFrameMs', value: r.avgFrameMs, unit: 'ms', collectionMethod: 'average rAF delta during scroll', reliability: 'estimated', limitation },
     { name: 'maxFrameMs', value: r.maxFrameMs, unit: 'ms', collectionMethod: 'max rAF delta during scroll', reliability: 'estimated', limitation },
     { name: 'longFrameCount', value: r.longFrameCount, unit: 'count', collectionMethod: 'count of rAF deltas > 50ms during scroll', reliability: 'estimated', limitation },
     { name: 'scrollFrameSampleCount', value: r.frameCount, unit: 'count', collectionMethod: 'rAF callback count during scroll', reliability: 'medium', limitation },
-    { name: 'scrollMovedPx', value: movedPx, unit: 'count', collectionMethod: 'abs(scrollTop end-start)', reliability: 'high', limitation: 'Confirms scroll actually moved; 0 means selector/direction likely wrong.' },
+    { name: 'scrollMovedPx', value: movedPx, unit: 'count', collectionMethod: 'abs(scrollTop end-start)', reliability: 'high', limitation: 'Confirms scroll actually moved; 0 means selector/direction likely wrong or app anchor prevented movement.' },
+    { name: 'scrollTopChanged', value: scrollTopUnchanged ? 0 : 1, unit: 'count', collectionMethod: 'startScrollTop !== endScrollTop', reliability: 'high' },
   ];
   return { metrics, details: { frameCount: r.frameCount, durationMs: r.durationMs, avgFrameMs: r.avgFrameMs, maxFrameMs: r.maxFrameMs } };
 }

@@ -1,9 +1,9 @@
 import { clickConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, resolveScrollSelector } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
-import { diffNetworkSummary } from '../collectors/network.js';
+import { diffNetworkSummary, summarizeEndpoint } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
 import { measureScrollResponsiveness } from '../collectors/responsiveness.js';
-import { metric, baseResult, collectReplyCountAndQuiesce, type ScenarioContext } from './common.js';
+import { metric, baseResult, collectReplyCountAndQuiesce, invalidateMissingRequiredMetrics, type ScenarioContext } from './common.js';
 import type { BenchmarkConfig } from '../types/index.js';
 
 export async function runLargeConversation(ctx: ScenarioContext, config: BenchmarkConfig) {
@@ -20,17 +20,19 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
     const tFirst = Date.now();
     const stable = await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 1500, timeoutMs: Math.min(config.timeoutMs, 30000) });
-    const tStable = Date.now();
 
     // scroll to exercise rendering of large history
     const scrollSelector = await resolveScrollSelector(ctx.page, config.selectors);
+    const scrollStartWallMs = Date.now();
     const scroll = await measureScrollResponsiveness(ctx.page, {
       scrollSelector,
       steps: scrollSteps,
-      distancePx: 600,
+      distancePx: config.scenarios.largeConversation.scrollDistancePx ?? 600,
       delayMs: 80,
       direction: 'up',
+      settleMs: config.scrollSettleMs ?? 1600,
     });
+    const scrollEndWallMs = Date.now();
 
     const extra = await collectReplyCountAndQuiesce({ page: ctx.page, config, network: ctx.network, actionStartWallMs });
     const netDelta = diffNetworkSummary(ctx.network.snapshot(), beforeNet);
@@ -39,7 +41,8 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     const msgCount = await countAllMessages(ctx.page, config.selectors);
 
     result.metrics.push(metric('timeToFirstVisibleMessageMs', tFirst - t0, 'ms', 'Date.now delta click->first visible message', 'high'));
-    result.metrics.push(metric('timeToRenderingStableMs', tStable - t0, 'ms', 'Date.now delta click->stable proxy', stable.stable ? 'medium' : 'low', 'Stability proxy (message count unchanged for 1.5s). Not proof of full history load.'));
+    const stableDeltaMs = stable.stable ? Math.max(0, (Date.now() - t0) - 1500) : null;
+    result.metrics.push(metric('timeToRenderingStableMs', stableDeltaMs, 'ms', 'Date.now delta click->last message-count change before quiet window (proxy)', stable.stable ? 'medium' : 'low', 'Stability proxy (message count unchanged for 1.5s). Reported as last-change time (quiet window subtracted), not proof of full history load.'));
     result.metrics.push(metric('messagesRendered', msgCount, 'count', 'message selector count', 'high'));
     result.metrics.push(metric('totalRequests', netDelta.totalRequests, 'count', 'CDP network delta', 'high'));
     result.metrics.push(metric('totalTransferBytes', netDelta.totalTransferBytes, 'bytes', 'CDP transfer bytes delta', 'medium'));
@@ -60,20 +63,35 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     if (fps) result.metrics.push(metric('fpsApprox', fps.value, 'fps', fps.collectionMethod, 'estimated', fps.limitation));
     const scrollDur = scroll.metrics.find(m => m.name === 'scrollOperationDurationMs');
     if (scrollDur) result.metrics.push(metric('scrollOperationDurationMs', scrollDur.value, 'ms', scrollDur.collectionMethod, scrollDur.reliability));
+    const moved = scroll.metrics.find(m=>m.name==='scrollMovedPx')?.value ?? null;
+    const scrollTopChanged = scroll.metrics.find(m=>m.name==='scrollTopChanged')?.value ?? null;
+    if (moved !== null) result.metrics.push(metric('scrollMovedPx', moved, 'count', 'abs(scrollTop end-start) from scroll measurement', 'high'));
+    if (scrollTopChanged !== null) result.metrics.push(metric('scrollTopChanged', scrollTopChanged, 'count', '1 when scrollTop changed during scroll measurement', 'high'));
+
+    // /messages requests during scroll window (history loads)
+    const scrollRecords = ctx.network.recordsSince(scrollStartWallMs).filter(r => r.timestampMs <= scrollEndWallMs);
+    const scrollMessages = summarizeEndpoint(scrollRecords.filter(r => /\/messages(\?|$)/.test(r.url)));
+    result.metrics.push(metric('scrollMessageRequests', scrollMessages.count, 'count', 'CDP /messages requests during scroll window', 'high', 'Counts requests whose request start fell inside the scroll window.'));
+    result.metrics.push(metric('scrollMessageFailedRequests', scrollMessages.failed, 'count', 'Failed/status>=400 /messages requests during scroll window', 'high'));
 
     result.metrics.push(...extra.metrics);
-    const moved = scroll.metrics.find(m=>m.name==='scrollMovedPx')?.value;
-    if (typeof moved === 'number' && moved <= 0) {
-      notes.push(`WARNING: scroll did not move (scrollMovedPx=${moved}). Scroll metrics may be invalid for this app/config.`);
-    }
     notes.push(`Large conversation: index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}, scroll steps: ${scrollSteps} (upward).`);
     notes.push(`Rendering stability: ${stable.stable ? 'stable' : 'timed out'} (count ${stable.messageCount}, waited ${stable.waitedMs}ms).`);
     notes.push('Scroll metrics are approximate (rAF-based), not compositor-ground-truth FPS.');
     notes.push('For virtualized histories, prefer historyTotalMessages over DOM/message node counts.');
+    notes.push(`Scroll window /messages requests: ${scrollMessages.count} (failed ${scrollMessages.failed}).`);
     notes.push(...extra.notes);
     result.network = netDelta;
     result.notes = notes;
     result.success = true;
+    invalidateMissingRequiredMetrics(result, [
+      { name: 'historyTotalMessages' },
+      { name: 'scrollMovedPx', predicate: (v) => (v ?? 0) > 0, reason: 'scrollMovedPx > 0 (scroll did not move; check selector/direction/anchor)' },
+      { name: 'scrollTopChanged', predicate: (v) => (v ?? 0) > 0, reason: 'scrollTopChanged == 1 (scrollTop unchanged)' },
+    ]);
+    if ((moved ?? 0) <= 0 || (scrollTopChanged ?? 0) <= 0) {
+      result.error = `Scroll did not move (scrollMovedPx=${moved ?? 'n/a'}, scrollTopChanged=${scrollTopChanged ?? 'n/a'}). Check scrollContainer/direction/opening anchor.`;
+    }
     return result;
   } catch (err) {
     result.error = err instanceof Error ? err.message : String(err);

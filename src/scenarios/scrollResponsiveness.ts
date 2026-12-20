@@ -3,7 +3,7 @@ import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
 import { measureScrollResponsiveness } from '../collectors/responsiveness.js';
-import { metric, baseResult, type ScenarioContext } from './common.js';
+import { metric, baseResult, invalidateMissingRequiredMetrics, type ScenarioContext } from './common.js';
 import type { BenchmarkConfig } from '../types/index.js';
 
 export async function runScrollResponsiveness(ctx: ScenarioContext, config: BenchmarkConfig) {
@@ -27,6 +27,7 @@ export async function runScrollResponsiveness(ctx: ScenarioContext, config: Benc
       distancePx: scrollDistancePx,
       delayMs: 60,
       direction: 'up',
+      settleMs: config.scrollSettleMs ?? 1600,
     });
     const t1 = Date.now();
 
@@ -51,15 +52,20 @@ export async function runScrollResponsiveness(ctx: ScenarioContext, config: Benc
     result.metrics.push(...memory);
 
     const moved = scroll.metrics.find(m=>m.name==='scrollMovedPx')?.value;
-    if (typeof moved === 'number' && moved <= 0) {
-      throw new Error(`Scroll did not move (scrollMovedPx=${moved}). Check scrollContainer/direction; Klack history scrolls upward.`);
-    }
+    const topChanged = scroll.metrics.find(m=>m.name==='scrollTopChanged')?.value;
     notes.push(`Scroll scenario on conversation index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}: ${scrollSteps} steps x ${scrollDistancePx}px (upward).`);
     notes.push(`Scripted scroll wall time: ${t1 - t0}ms.`);
     notes.push('FPS is approximate (rAF deltas). Main-thread probe is coarse.');
     result.network = netDelta;
     result.notes = notes;
     result.success = true;
+    invalidateMissingRequiredMetrics(result, [
+      { name: 'scrollMovedPx', predicate: (v) => (v ?? 0) > 0, reason: 'scrollMovedPx > 0 (scroll did not move; check selector/direction/anchor)' },
+      { name: 'scrollTopChanged', predicate: (v) => (v ?? 0) > 0, reason: 'scrollTopChanged == 1 (scrollTop unchanged)' },
+    ]);
+    if (typeof moved === 'number' && moved <= 0) {
+      result.error = `Scroll did not move (scrollMovedPx=${moved}, scrollTopChanged=${topChanged ?? 'n/a'}). Check scrollContainer/direction; Klack history scrolls upward.`;
+    }
     return result;
   } catch (err) {
     result.error = err instanceof Error ? err.message : String(err);

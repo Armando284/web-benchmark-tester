@@ -61,9 +61,9 @@ export const benchmarkConfigSchema = z.object({
   scenarios: z.object({
     openConversation: z.object({ conversationIndex: z.number().int().min(0).default(0), conversationName: z.string().optional() }).default({ conversationIndex: 0 }),
     switchConversations: z.object({ firstIndex: z.number().int().min(0).default(0), secondIndex: z.number().int().min(0).default(1), firstName: z.string().optional(), secondName: z.string().optional() }).default({ firstIndex: 0, secondIndex: 1 }),
-    largeConversation: z.object({ conversationIndex: z.number().int().min(0).default(2), conversationName: z.string().optional(), scrollSteps: z.number().int().min(0).default(10) }).default({ conversationIndex: 2, scrollSteps: 10 }),
+    largeConversation: z.object({ conversationIndex: z.number().int().min(0).default(2), conversationName: z.string().optional(), scrollSteps: z.number().int().min(0).default(10), scrollDistancePx: z.number().int().positive().default(600) }).default({ conversationIndex: 2, scrollSteps: 10, scrollDistancePx: 600 }),
     scrollResponsiveness: z.object({ conversationIndex: z.number().int().min(0).default(2), conversationName: z.string().optional(), scrollSteps: z.number().int().min(1).default(20), scrollDistancePx: z.number().int().positive().default(800) }).default({ conversationIndex: 2, scrollSteps: 20, scrollDistancePx: 800 }),
-    returnToConversation: z.object({ firstIndex: z.number().int().min(0).default(0), secondIndex: z.number().int().min(0).default(1), firstName: z.string().optional(), secondName: z.string().optional() }).default({ firstIndex: 0, secondIndex: 1 }),
+    returnToConversation: z.object({ firstIndex: z.number().int().min(0).default(0), secondIndex: z.number().int().min(0).default(1), firstName: z.string().optional(), secondName: z.string().optional(), returnDelayMs: z.number().int().min(0).default(0) }).default({ firstIndex: 0, secondIndex: 1, returnDelayMs: 0 }),
   }).default({
     openConversation: { conversationIndex: 0 },
     switchConversations: { firstIndex: 0, secondIndex: 1 },
@@ -75,8 +75,9 @@ export const benchmarkConfigSchema = z.object({
   serviceWorkers: z.enum(['block','allow']).optional(),
   networkQuiesceMs: z.number().int().min(0).max(30000).default(1500),
   metadataNotes: z.array(z.string()).optional(),
-  networkIgnoreUrlPatterns: z.array(z.string()).default(['/presence', '/heartbeat', '/sse', 'eventsource']),
+  networkIgnoreUrlPatterns: z.array(z.string()).default(['/api/presence', '/api/events/', '/api/activity/unread']),
   keepStorageIndexedDb: z.boolean().default(false),
+  scrollSettleMs: z.number().int().min(0).default(1600),
 });
 
 export type BenchmarkConfigInput = z.input<typeof benchmarkConfigSchema>;
@@ -98,6 +99,7 @@ export const networkSummarySchema = z.object({
   jsTransferBytes: z.number().min(0),
   totalDurationMs: z.number().min(0),
   requestsByType: z.record(z.number().int().min(0)),
+  ignoredRequests: z.number().int().min(0).optional(),
 });
 
 export const scenarioIterationResultSchema = z.object({
@@ -111,6 +113,8 @@ export const scenarioIterationResultSchema = z.object({
   metrics: z.array(metricValueSchema),
   network: networkSummarySchema.optional(),
   notes: z.array(z.string()).optional(),
+  serverStateCaveats: z.array(z.string()).optional(),
+  authUsers: z.object({ baseline: z.string().optional(), optimized: z.string().optional() }).optional(),
 });
 
 export const runMetadataSchema = z.object({
@@ -132,6 +136,8 @@ export const runMetadataSchema = z.object({
   scenarios: z.array(scenarioNameSchema),
   configPath: z.string().optional(),
   notes: z.array(z.string()).optional(),
+  serverStateCaveats: z.array(z.string()).optional(),
+  authUsers: z.object({ baseline: z.string().optional(), optimized: z.string().optional() }).optional(),
 });
 
 export const environmentRunResultSchema = z.object({

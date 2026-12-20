@@ -78,6 +78,21 @@ export function metric(name: string, value: number | null, unit: MetricValue['un
   return m;
 }
 
+export function invalidateMissingRequiredMetrics(result: ScenarioIterationResult, required: Array<{ name: string; predicate?: (v: number | null) => boolean; reason?: string }>): void {
+  const missing: string[] = [];
+  for (const req of required) {
+    const m = result.metrics.find((x) => x.name === req.name);
+    const v = (m?.value ?? null) as number | null;
+    const ok = typeof v === 'number' && Number.isFinite(v) && (req.predicate ? req.predicate(v) : true);
+    if (!ok) missing.push(req.reason ?? req.name);
+  }
+  if (missing.length > 0) {
+    result.success = false;
+    result.error = `Missing or invalid required metrics: ${missing.join(', ')}`;
+    result.notes = [...(result.notes ?? []), result.error];
+  }
+}
+
 export async function collectReplyCountAndQuiesce(opts: {
   page: Page;
   config: BenchmarkConfig;
@@ -93,6 +108,8 @@ export async function collectReplyCountAndQuiesce(opts: {
   metrics.push(metric('networkQuiesced', q.quiesced ? 1 : 0, 'count', 'Boolean-as-count for network quiesce', 'medium'));
 
   const records = opts.network.recordsSince(opts.actionStartWallMs);
+  const ignored = opts.network.ignoredCountSince(opts.actionStartWallMs);
+  if (ignored > 0) notes.push(`Ignored network requests during action window (presence/events/unread by config): ${ignored}.`);
   const reply = summarizeEndpoint(records.filter(r => /\/reply-counts(\?|$)/.test(r.url)));
   metrics.push(metric('replyCountRequests', reply.count, 'count', 'CDP requests matching /reply-counts during action window', 'high'));
   metrics.push(metric('replyCountFailedRequests', reply.failed, 'count', 'CDP failed/status>=400 requests matching /reply-counts', 'high'));
@@ -101,7 +118,8 @@ export async function collectReplyCountAndQuiesce(opts: {
   const stSum = sum(reply.serverTimingDurationsMs);
   metrics.push(metric('replyCountServerTimingDurMs', reply.serverTimingDurationsMs.length > 0 ? stSum : null, 'ms', 'Sum of parsed Server-Timing dur= values from /reply-counts responses', reply.serverTimingDurationsMs.length > 0 ? 'high' : 'low', reply.serverTimingDurationsMs.length > 0 ? 'Parsed from Server-Timing header (e.g. p-*;dur=...).' : 'No Server-Timing dur values observed on /reply-counts responses.'));
 
-  const messagesReq = summarizeEndpoint(records.filter(r => /\/messages(\?|$)/.test(r.url)));
+  const messagesRecords = records.filter(r => /\/messages(\?|$)/.test(r.url));
+  const messagesReq = summarizeEndpoint(messagesRecords);
   metrics.push(metric('messageRequests', messagesReq.count, 'count', 'CDP requests matching /messages during action window', 'high'));
   metrics.push(metric('messageFailedRequests', messagesReq.failed, 'count', 'Failed/status>=400 /messages requests during action window', 'high'));
   metrics.push(metric('messageTransferBytes', messagesReq.transferBytes, 'bytes', 'Transfer bytes for /messages requests during action window', 'medium'));

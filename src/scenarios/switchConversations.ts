@@ -2,7 +2,7 @@ import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, 
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
-import { metric, baseResult, collectReplyCountAndQuiesce, type ScenarioContext } from './common.js';
+import { metric, baseResult, collectReplyCountAndQuiesce, invalidateMissingRequiredMetrics, type ScenarioContext } from './common.js';
 import type { BenchmarkConfig } from '../types/index.js';
 
 async function measureSwitch(ctx: ScenarioContext, config: BenchmarkConfig, targetIndex: number, targetName: string | undefined, prefix: string) {
@@ -42,7 +42,8 @@ export async function runSwitchConversations(ctx: ScenarioContext, config: Bench
 
     // Primary metrics (switch to second)
     result.metrics.push(metric('timeToFirstVisibleMessageMs', toSecond.tFirst - toSecond.t0, 'ms', 'Date.now delta click->first visible message (switch to second)', 'high', 'Uses configured message selector.'));
-    result.metrics.push(metric('timeToRenderingStableMs', toSecond.tStable - toSecond.t0, 'ms', 'Date.now delta click->rendering stable proxy (switch to second)', toSecond.stable.stable ? 'medium' : 'low', 'Stability proxy: message count unchanged for quiet window.'));
+    const toSecondStableMs = toSecond.stable.stable ? Math.max(0, (toSecond.tStable - toSecond.t0) - 800) : null;
+  result.metrics.push(metric('timeToRenderingStableMs', toSecondStableMs, 'ms', 'Date.now delta click->last message-count change before quiet window (switch to second)', toSecond.stable.stable ? 'medium' : 'low', 'Stability proxy: message count unchanged for quiet window; quiet window subtracted.'));
     result.metrics.push(metric('messagesRendered', toSecond.msgCount, 'count', 'message selector count after switch to second', 'high'));
     result.metrics.push(metric('totalRequests', toSecond.netDelta.totalRequests, 'count', 'CDP network delta during switch to second', 'high'));
     result.metrics.push(metric('totalTransferBytes', toSecond.netDelta.totalTransferBytes, 'bytes', 'CDP transfer bytes delta during switch to second', 'medium'));
@@ -50,7 +51,8 @@ export async function runSwitchConversations(ctx: ScenarioContext, config: Bench
 
     // Cached/return metrics
     result.metrics.push(metric('cachedTimeToFirstVisibleMessageMs', toFirst.tFirst - toFirst.t0, 'ms', 'Date.now delta click->first visible message (switch back to first)', 'high', 'May benefit from client-side cache/retained state; not guaranteed.'));
-    result.metrics.push(metric('cachedTimeToRenderingStableMs', toFirst.tStable - toFirst.t0, 'ms', 'Date.now delta click->stable (switch back to first)', toFirst.stable.stable ? 'medium' : 'low', 'Stability proxy.'));
+    const toFirstStableMs = toFirst.stable.stable ? Math.max(0, (toFirst.tStable - toFirst.t0) - 800) : null;
+    result.metrics.push(metric('cachedTimeToRenderingStableMs', toFirstStableMs, 'ms', 'Date.now delta click->last message-count change before quiet window (switch back to first)', toFirst.stable.stable ? 'medium' : 'low', 'Stability proxy; quiet window subtracted.'));
     result.metrics.push(metric('cachedTotalRequests', toFirst.netDelta.totalRequests, 'count', 'CDP network delta during switch back to first', 'high'));
     result.metrics.push(metric('cachedTotalTransferBytes', toFirst.netDelta.totalTransferBytes, 'bytes', 'CDP transfer bytes delta during switch back to first', 'medium'));
 
@@ -77,6 +79,7 @@ export async function runSwitchConversations(ctx: ScenarioContext, config: Bench
     result.network = toSecond.netDelta;
     result.notes = notes;
     result.success = true;
+    invalidateMissingRequiredMetrics(result, [{ name: 'timeToFirstVisibleMessageMs' }]);
     return result;
   } catch (err) {
     result.error = err instanceof Error ? err.message : String(err);

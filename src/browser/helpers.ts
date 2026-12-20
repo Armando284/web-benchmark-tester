@@ -5,7 +5,11 @@ export async function waitForLogin(page: Page, selectors: SelectorConfig, timeou
   await page.locator(selectors.loginIndicator).first().waitFor({ state: 'visible', timeout: timeoutMs });
   // Also wait for at least one conversation item when the list selector is present; sidebar shell can mount before data loads.
   if (selectors.conversationItem) {
-    await page.locator(selectors.conversationItem).first().waitFor({ state: 'visible', timeout: Math.min(timeoutMs, 15000) }).catch(() => {});
+    try {
+      await page.locator(selectors.conversationItem).first().waitFor({ state: 'visible', timeout: Math.min(timeoutMs, 15000) });
+    } catch {
+      throw new Error(`Login indicator visible but no conversation items found after ${Math.min(timeoutMs, 15000)}ms (selector: ${selectors.conversationItem}). Check auth/session or selectors.conversationItem.`);
+    }
   }
 }
 
@@ -44,19 +48,29 @@ export async function clickConversation(page: Page, selectors: SelectorConfig, i
 
   if (name) {
     const exact = new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, 'i');
-    // Try exact text match among candidates.
+    const matches: Array<{ i: number; label: string }> = [];
     const n = await items.count();
     for (let i = 0; i < n; i++) {
       const item = items.nth(i);
-      const text = ((await item.textContent().catch(() => '')) || '').trim();
-      if (exact.test(text)) {
-        await item.click();
-        return { clickedLabel: text, beforeKey };
+      const span = item.locator('span.truncate').first();
+      const spanText = ((await span.textContent().catch(() => '')) || '').trim();
+      const fullText = ((await item.textContent().catch(() => '')) || '').trim();
+      const label = spanText || fullText;
+      if (exact.test(spanText) || (!spanText && exact.test(fullText))) {
+        matches.push({ i, label });
       }
+    }
+    if (matches.length > 1) {
+      throw new Error(`Ambiguous conversation name '${name}': ${matches.length} exact matches found.`);
+    }
+    if (matches.length === 1) {
+      const m = matches[0]!;
+      await items.nth(m.i).click();
+      return { clickedLabel: m.label, beforeKey };
     }
     // Fallback: role button exact-ish inside the conversation list only.
     const list = page.locator(selectors.conversationList).first();
-    const byRole = list.getByRole('button', { name: new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, 'i') }).first();
+    const byRole = list.getByRole('button', { name: exact }).first();
     const roleCount = await byRole.count().catch(() => 0);
     if (roleCount > 0) {
       const text = ((await byRole.textContent().catch(() => '')) || '').trim();
@@ -191,25 +205,29 @@ export async function waitForLoadingToClear(page: Page, selectors: SelectorConfi
 /**
  * Waits for message rendering to "stabilize" as a proxy: message count unchanged for a quiet window.
  * This is explicitly a proxy, not proof of full load.
+ * Returns lastChangeAtMs (performance.now when last count change was observed) so callers can
+ * report time-to-stable without including the quiet window itself.
  */
-export async function waitForRenderingStable(page: Page, selectors: SelectorConfig, opts?: { quietMs?: number; timeoutMs?: number }): Promise<{ stable: boolean; messageCount: number; waitedMs: number }> {
+export async function waitForRenderingStable(page: Page, selectors: SelectorConfig, opts?: { quietMs?: number; timeoutMs?: number }): Promise<{ stable: boolean; messageCount: number; waitedMs: number; lastChangeAtMs: number | null }> {
   const quietMs = opts?.quietMs ?? 1000;
   const timeoutMs = opts?.timeoutMs ?? 15000;
   const start = Date.now();
   let lastCount = -1;
   let lastChange = Date.now();
+  let lastChangeAtMs: number | null = null;
   while (Date.now() - start < timeoutMs) {
     const count = await countAllMessages(page, selectors).catch(() => -1);
     if (count !== lastCount) {
       lastCount = count;
       lastChange = Date.now();
+      lastChangeAtMs = await page.evaluate(() => performance.now());
     }
     if (Date.now() - lastChange >= quietMs) {
-      return { stable: true, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start };
+      return { stable: true, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start, lastChangeAtMs };
     }
     await page.waitForTimeout(200);
   }
-  return { stable: false, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start };
+  return { stable: false, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start, lastChangeAtMs };
 }
 
 export async function getDomNodeCount(page: Page): Promise<number> {

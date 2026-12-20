@@ -30,9 +30,9 @@ export interface SelectorConfig {
 export interface ScenarioConfig {
   openConversation: { conversationIndex: number; conversationName?: string };
   switchConversations: { firstIndex: number; secondIndex: number; firstName?: string; secondName?: string };
-  largeConversation: { conversationIndex: number; conversationName?: string; scrollSteps: number };
+  largeConversation: { conversationIndex: number; conversationName?: string; scrollSteps: number; scrollDistancePx?: number };
   scrollResponsiveness: { conversationIndex: number; conversationName?: string; scrollSteps: number; scrollDistancePx: number };
-  returnToConversation: { firstIndex: number; secondIndex: number; firstName?: string; secondName?: string };
+  returnToConversation: { firstIndex: number; secondIndex: number; firstName?: string; secondName?: string; returnDelayMs?: number };
 }
 
 export interface BenchmarkConfig {
@@ -51,6 +51,7 @@ export interface BenchmarkConfig {
   metadataNotes?: string[];
   networkIgnoreUrlPatterns?: string[];
   keepStorageIndexedDb?: boolean;
+  scrollSettleMs?: number;
 }
 
 export type MetricUnit = 'ms' | 'bytes' | 'count' | 'fps' | 'MB' | 'score' | 'percent';
@@ -71,6 +72,7 @@ export interface NetworkSummary {
   jsTransferBytes: number;
   totalDurationMs: number;
   requestsByType: Record<string, number>;
+  ignoredRequests?: number;
 }
 
 export interface ScenarioIterationResult {
@@ -110,14 +112,25 @@ export interface MetricComparison {
   optimized: ScenarioSummaryStats | null;
   absoluteDifference: number | null; // optimized - baseline (median)
   percentChange: number | null; // negative means decrease
-  betterDirection: 'lower' | 'higher' | 'equal';
+  betterDirection: 'lower' | 'higher' | 'equal' | 'informational';
   verdict: 'improvement' | 'regression' | 'no-significant-change' | 'inconclusive';
   confidenceNote: string;
+}
+
+export interface ScenarioRunQuality {
+  baseline: { total: number; successful: number; failed: number; failureRate: number };
+  optimized: { total: number; successful: number; failed: number; failureRate: number };
+  failureRateGapPctPoints: number | null;
 }
 
 export interface ScenarioComparison {
   scenario: ScenarioName;
   metrics: MetricComparison[];
+  quality?: ScenarioRunQuality;
+  firstMeasuredIteration?: {
+    baseline?: ScenarioIterationResult;
+    optimized?: ScenarioIterationResult;
+  };
 }
 
 export interface Insight {
@@ -151,6 +164,8 @@ export interface RunMetadata {
   scenarios: ScenarioName[];
   configPath?: string;
   notes?: string[];
+  serverStateCaveats?: string[];
+  authUsers?: { baseline?: string; optimized?: string };
 }
 
 export interface EnvironmentRunResult {

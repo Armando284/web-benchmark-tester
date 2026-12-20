@@ -2,7 +2,7 @@ import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, 
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
-import { metric, baseResult, type ScenarioContext } from './common.js';
+import { metric, baseResult, invalidateMissingRequiredMetrics, type ScenarioContext } from './common.js';
 import type { BenchmarkConfig } from '../types/index.js';
 
 async function visit(ctx: ScenarioContext, config: BenchmarkConfig, index: number, name?: string) {
@@ -25,11 +25,15 @@ export async function runReturnToConversation(ctx: ScenarioContext, config: Benc
   const result = baseResult(ctx);
   const notes: string[] = [];
   try {
-    const { firstIndex, secondIndex, firstName, secondName } = config.scenarios.returnToConversation;
+    const { firstIndex, secondIndex, firstName, secondName, returnDelayMs } = config.scenarios.returnToConversation;
     // First visit to target
     const first = await visit(ctx, config, firstIndex, firstName);
     // Visit another conversation
     await visit(ctx, config, secondIndex, secondName);
+    if (returnDelayMs && returnDelayMs > 0) {
+      notes.push(`Waiting ${returnDelayMs}ms before return visit.`);
+      await ctx.page.waitForTimeout(returnDelayMs);
+    }
     // Return to target
     const second = await visit(ctx, config, firstIndex, firstName);
 
@@ -56,6 +60,7 @@ export async function runReturnToConversation(ctx: ScenarioContext, config: Benc
     result.network = second.netDelta;
     result.notes = notes;
     result.success = true;
+    invalidateMissingRequiredMetrics(result, [{ name: 'timeToFirstVisibleMessageMs' }]);
     return result;
   } catch (err) {
     result.error = err instanceof Error ? err.message : String(err);
