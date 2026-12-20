@@ -41,7 +41,12 @@
 - Network/long-task deltas are measured over the action window.
 
 ## Klack-specific decisions
-- **Primary metric for reply-count KV card:** parse `/api/messages` `Server-Timing` and count `p-*` entries (`messagePlatformCalls`), reply-related `p-*` entries containing `repl` (`messageReplyCountPlatformCalls`), and KV-related `p-*` entries containing `kv`/`store-kv` (`messageKvPlatformCalls`). Also report summed `p-*` dur (`messagePlatformTimeMs`) and raw `dur` sums. Raw entry names are printed once with `--verbose`.
+- **Primary metric for reply-count KV card (headline):** `totalPerMessageReplyCalls` = per-message reply platform calls from `/messages` + `/reply-counts` Server-Timing (`p-comments-id-replies(-\d+)?` only). Lower is better.
+  - Per-message reply calls: `messagePerMessageReplyCalls`, `replyCountPerMessageReplyCalls` (anchored `p-comments-id-replies*`).
+  - Counter-KV calls (separate, NOT per-message replies): `messageCounterKvCalls` / `replyCountCounterKvCalls` (`p-store-kv-klack-3Areplies-3A*`).
+  - Total platform calls/time: `messagePlatformCalls` / `replyCountPlatformCalls` and `messagePlatformTimeMs` / `replyCountPlatformTimeMs`.
+  - Raw `/messages` and `/reply-counts` Server-Timing headers/names are printed for the first 3 observed responses per endpoint with `--verbose`.
+  - If Server-Timing is missing, platform-call attribution metrics are `null` and the run is marked inconclusive for that card (no heuristic fallback).
 - **Server-Timing capture:** read from CDP `Network.responseReceived` and merge `Network.responseReceivedExtraInfo` (real network headers). Missing Server-Timing => `null` + limitation.
 - **Scroll anchor:** Klack may force `scrollTop` to bottom for ~1500ms after first page unless real user input is received. Benchmark waits `scrollSettleMs` (default 1600ms), then sends real `hover` + mouse `wheel` before the measured scroll. Scroll scenarios fail if `scrollMovedPx <= 0` or `scrollTop` unchanged.
 - **Scroll history loads:** `large-conversation` records `/messages` requests during the measured scroll window (`scrollMessageRequests`).
