@@ -26,6 +26,10 @@
     "loginIndicator": "[data-testid='app-shell']",
     "conversationList": "[data-testid='conversation-list']",
     "conversationItem": "[data-testid='conversation-item']",
+    "conversationItemCandidates": [
+      "[data-testid='conversation-item']",
+      "div.group.relative > button"
+    ],
     "messageContainer": "[data-testid='message-list']",
     "message": "[data-testid='message-item']",
     "loadingIndicator": "[data-testid='loading']",

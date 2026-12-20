@@ -84,11 +84,15 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     result.network = netDelta;
     result.notes = notes;
     result.success = true;
-    invalidateMissingRequiredMetrics(result, [
-      { name: 'historyTotalMessages' },
-      { name: 'scrollMovedPx', predicate: (v) => (v ?? 0) > 0, reason: 'scrollMovedPx > 0 (scroll did not move; check selector/direction/anchor)' },
-      { name: 'scrollTopChanged', predicate: (v) => (v ?? 0) > 0, reason: 'scrollTopChanged == 1 (scrollTop unchanged)' },
-    ]);
+    const required: Array<{ name: string; predicate?: (v: number | null) => boolean; reason?: string }> = [
+      { name: 'scrollMovedPx', predicate: (v: number | null) => (v ?? 0) > 0, reason: 'scrollMovedPx > 0 (scroll did not move; check selector/direction/anchor)' },
+      { name: 'scrollTopChanged', predicate: (v: number | null) => (v ?? 0) > 0, reason: 'scrollTopChanged == 1 (scrollTop unchanged)' },
+    ];
+    // historyTotalMessages is only required when the environment has the historyTotal capability
+    if (config.selectors.historyTotal && config.selectors.historyTotal.trim()) {
+      required.unshift({ name: 'historyTotalMessages' });
+    }
+    invalidateMissingRequiredMetrics(result, required);
     if ((moved ?? 0) <= 0 || (scrollTopChanged ?? 0) <= 0) {
       result.error = `Scroll did not move (scrollMovedPx=${moved ?? 'n/a'}, scrollTopChanged=${scrollTopChanged ?? 'n/a'}). Check scrollContainer/direction/opening anchor.`;
     }

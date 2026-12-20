@@ -13,7 +13,7 @@ import { buildExecutiveSummary, determineOverallAssessment } from '../reporting/
 import { renderHtmlReport } from '../reporting/html/render.js';
 import { comparisonResultSchema, environmentRunResultSchema, runMetadataSchema } from '../config/schema.js';
 import { runPreflight, formatPreflightResult, fetchBuildFingerprint, buildFingerprintsEqual } from './preflight.js';
-import type { BenchmarkConfig, ComparisonResult, EnvironmentName, EnvironmentRunResult, RunMetadata, RunTarget, ScenarioIterationResult, ScenarioName } from '../types/index.js';
+import type { BenchmarkConfig, ComparisonResult, EnvironmentName, EnvironmentRunResult, RunMetadata, RunTarget, ScenarioIterationResult, ScenarioName, SelectorConfig } from '../types/index.js';
 import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
 
@@ -167,7 +167,9 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
           await sleep(waitMs);
         }
         const target = envName === 'baseline' ? baseline : optimized;
-        const it = await runSingleIteration({ scenario, env: target, config, iteration: -(i + 1), warmup: true, browser: sharedBrowser });
+        const resolved = (preflight as any).resolvedSelectors?.[envName];
+        const caps = (preflight as any).capabilities?.[envName];
+        const it = await runSingleIteration({ scenario, env: target, config, iteration: -(i + 1), warmup: true, browser: sharedBrowser, resolvedSelectors: resolved, capabilities: caps });
         lastEndAt[key] = Date.now();
         // do not store warmups as measured results, but log failures
         if (!it.success) console.warn(`    WARN warmup ${envName} failed: ${it.error}`);
@@ -185,7 +187,9 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
           await sleep(waitMs);
         }
         const target = envName === 'baseline' ? baseline : optimized;
-        const it = await runSingleIteration({ scenario, env: target, config, iteration: i + 1, warmup: false, browser: sharedBrowser });
+        const resolved = (preflight as any).resolvedSelectors?.[envName];
+        const caps = (preflight as any).capabilities?.[envName];
+        const it = await runSingleIteration({ scenario, env: target, config, iteration: i + 1, warmup: false, browser: sharedBrowser, resolvedSelectors: resolved, capabilities: caps });
         lastEndAt[key] = Date.now();
         if (envName === 'baseline') baselineResult.iterations.push(it);
         else optimizedResult.iterations.push(it);
@@ -294,9 +298,18 @@ async function runSingleIteration(opts: {
   iteration: number;
   warmup: boolean;
   browser: import('playwright').Browser;
+  resolvedSelectors?: { conversationItem?: string };
+  capabilities?: { historyTotal?: boolean; channelRowAttr?: boolean };
 }): Promise<ScenarioIterationResult> {
-  const { scenario, env, config, iteration } = opts;
+  const { scenario, env, config, iteration, resolvedSelectors, capabilities } = opts;
   const statePath = authStatePath(env.name);
+  // Per-env selectors: override conversationItem with the one resolved by preflight.
+  // If the env lacks historyTotal capability, blank it out so scenarios don't require it.
+  const envSelectors: SelectorConfig = {
+    ...config.selectors,
+    ...(resolvedSelectors?.conversationItem ? { conversationItem: resolvedSelectors.conversationItem } : {}),
+    ...(capabilities?.historyTotal === false ? { historyTotal: '' } : {}),
+  };
   const ctx = await launchContext({ storageStatePath: statePath, config, headless: true, browser: opts.browser });
   const network = new NetworkCollector();
   network.setIgnoreUrlPatterns(config.networkIgnoreUrlPatterns ?? []);
@@ -305,7 +318,7 @@ async function runSingleIteration(opts: {
     // For initial-load, let the scenario control navigation so we don't double-navigate.
     if (scenario !== 'initial-load') {
       await ctx.page.goto(env.url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
-      await waitForLogin(ctx.page, config.selectors, config.timeoutMs);
+      await waitForLogin(ctx.page, envSelectors, config.timeoutMs);
     }
 
     const result = await runScenario(
@@ -319,7 +332,7 @@ async function runSingleIteration(opts: {
         iteration,
         runMode: config.runMode,
       },
-      config,
+      { ...config, selectors: envSelectors },
       env.url,
     );
     // mark warmup in notes but caller won't store

@@ -15,6 +15,10 @@
     "loginIndicator": "[data-testid='sidebar-scroll']",
     "conversationList": "[data-testid='sidebar-scroll']",
     "conversationItem": "[data-testid='sidebar-scroll'] [data-channel-row] > button",
+    "conversationItemCandidates": [
+      "[data-testid='sidebar-scroll'] [data-channel-row] > button",
+      "[data-testid='sidebar-scroll'] div.group.relative > button"
+    ],
     "messageContainer": "[data-testid='message-list']",
     "message": "[data-testid='message-list'] article[data-message-id]",
     "loadingIndicator": "",
