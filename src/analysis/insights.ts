@@ -196,6 +196,29 @@ export function generateInsights(scenarios: ScenarioComparison[]): Insight[] {
     }
   }
 
+
+  // Server-timing platform call attribution (primary card metric)
+  for (const sc of scenarios) {
+    const get = (n:string)=>sc.metrics.find((m: any)=>m.metricName===n);
+    const totalReplies = get('totalPerMessageReplyCalls');
+    const rcReplies = get('replyCountPerMessageReplyCalls');
+    const rcPlatform = get('replyCountPlatformCalls');
+    const platform = get('messagePlatformCalls');
+    const replies = get('messagePerMessageReplyCalls');
+    const kv = get('messageCounterKvCalls');
+    const msgReqs = get('messageRequests');
+    const rc = get('replyCountRequests');
+    const sawMessages = (msgReqs?.baseline?.median ?? 0) > 0 || (msgReqs?.optimized?.median ?? 0) > 0 || (rc?.baseline?.median ?? 0) > 0 || (rc?.optimized?.median ?? 0) > 0;
+    const hasAnyServerTiming = [totalReplies, platform, replies, kv, rcReplies, rcPlatform].some(m => (m?.baseline?.median != null) || (m?.optimized?.median != null));
+    if (sawMessages && !hasAnyServerTiming) {
+      push({ scenario: sc.scenario, evidence: [msgReqs ? `${msgReqs.metricName}: ${msgReqs.baseline?.median ?? 'n/a'} -> ${msgReqs.optimized?.median ?? 'n/a'}` : 'messageRequests n/a', rc ? `${rc.metricName}: ${rc.baseline?.median ?? 'n/a'} -> ${rc.optimized?.median ?? 'n/a'}` : 'replyCountRequests n/a', 'No Server-Timing headers observed on /messages or /reply-counts.'], potentialBottleneck: 'Reply-count card attribution unavailable because Server-Timing headers were not observed.', recommendation: 'Confirm the server emits Server-Timing (p-*;dur=...) on /messages and /reply-counts and that responses are visible to CDP; rerun with --verbose.', confidence: 'high', category: 'network', priority: 'high', isHypothesis: false });
+      continue;
+    }
+    if (totalReplies && (totalReplies.baseline?.median != null || totalReplies.optimized?.median != null)) {
+      const dir = (totalReplies.betterDirection==='lower' ? (totalReplies.percentChange!=null && totalReplies.percentChange<0 ? 'improved' : totalReplies.percentChange!=null && totalReplies.percentChange>0 ? 'regressed' : 'unchanged') : 'unchanged');
+      push({ scenario: sc.scenario, evidence: [`totalPerMessageReplyCalls: ${totalReplies.baseline?.median ?? 'n/a'} -> ${totalReplies.optimized?.median ?? 'n/a'} (${totalReplies.percentChange == null ? 'n/a' : totalReplies.percentChange.toFixed(2)+'%'}).`, replies ? `messagePerMessageReplyCalls: ${replies.baseline?.median ?? 'n/a'} -> ${replies.optimized?.median ?? 'n/a'}.` : 'messagePerMessageReplyCalls n/a.', rcReplies ? `replyCountPerMessageReplyCalls: ${rcReplies.baseline?.median ?? 'n/a'} -> ${rcReplies.optimized?.median ?? 'n/a'}.` : 'replyCountPerMessageReplyCalls n/a.', kv ? `messageCounterKvCalls: ${kv.baseline?.median ?? 'n/a'} -> ${kv.optimized?.median ?? 'n/a'}.` : 'messageCounterKvCalls n/a.'], potentialBottleneck: dir === 'improved' ? 'Per-message reply platform calls decreased (consistent with reply-count card improvement).' : dir === 'regressed' ? 'Per-message reply platform calls increased.' : 'Per-message reply platform calls showed no clear change.', recommendation: 'Confirm Server-Timing p-* names with --verbose. Keep counter KV (p-store-kv-klack-3Areplies-3A*) separate from per-message reply calls.', confidence: ((totalReplies.baseline?.reliability==='high' && totalReplies.optimized?.reliability==='high') ? 'high' : 'medium'), category: 'network', priority: 'high', isHypothesis: false });
+    }
+  }
   // de-duplicate by scenario+category+bottleneck
   const seen = new Set<string>();
   return insights.filter((i) => {

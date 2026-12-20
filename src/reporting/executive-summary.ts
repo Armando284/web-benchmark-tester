@@ -59,6 +59,9 @@ export function buildExecutiveSummary(
 
 function pickKeyMetrics(scenarios: ScenarioComparison[]): Array<{ scenario: string; metric: MetricComparison }> {
   const priorityNames = [
+    'totalPerMessageReplyCalls',
+    'messagePerMessageReplyCalls',
+    'replyCountPerMessageReplyCalls',
     'timeToFirstVisibleMessageMs',
     'timeToRenderingStableMs',
     'largestContentfulPaintMs',
