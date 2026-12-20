@@ -40,7 +40,13 @@ export async function getCurrentConversationKey(page: Page, selectors: SelectorC
   }, { messageSel: selectors.message, headerSel: selectors.conversationHeader || '' });
 }
 
-export async function clickConversation(page: Page, selectors: SelectorConfig, index: number, name?: string): Promise<{ clickedLabel: string | null; beforeKey: string | null }> {
+export interface ResolvedConversationTarget {
+  locator: any;
+  clickedLabel: string | null;
+  beforeKey: string | null;
+}
+
+export async function resolveConversationTarget(page: Page, selectors: SelectorConfig, index: number, name?: string): Promise<ResolvedConversationTarget> {
   const items = await getConversationItems(page, selectors);
   const count = await items.count();
   if (count === 0) throw new Error(`No conversation items found using selector '${selectors.conversationItem}'.`);
@@ -48,7 +54,7 @@ export async function clickConversation(page: Page, selectors: SelectorConfig, i
 
   if (name) {
     const exact = new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, 'i');
-    const matches: Array<{ i: number; label: string }> = [];
+    const matches: Array<{ i: number; label: string; locator: any }> = [];
     const n = await items.count();
     for (let i = 0; i < n; i++) {
       const item = items.nth(i);
@@ -57,7 +63,7 @@ export async function clickConversation(page: Page, selectors: SelectorConfig, i
       const fullText = ((await item.textContent().catch(() => '')) || '').trim();
       const label = spanText || fullText;
       if (exact.test(spanText) || (!spanText && exact.test(fullText))) {
-        matches.push({ i, label });
+        matches.push({ i, label, locator: item });
       }
     }
     if (matches.length > 1) {
@@ -65,8 +71,7 @@ export async function clickConversation(page: Page, selectors: SelectorConfig, i
     }
     if (matches.length === 1) {
       const m = matches[0]!;
-      await items.nth(m.i).click();
-      return { clickedLabel: m.label, beforeKey };
+      return { locator: m.locator, clickedLabel: m.label, beforeKey };
     }
     // Fallback: role button exact-ish inside the conversation list only.
     const list = page.locator(selectors.conversationList).first();
@@ -74,16 +79,24 @@ export async function clickConversation(page: Page, selectors: SelectorConfig, i
     const roleCount = await byRole.count().catch(() => 0);
     if (roleCount > 0) {
       const text = ((await byRole.textContent().catch(() => '')) || '').trim();
-      await byRole.click();
-      return { clickedLabel: text, beforeKey };
+      return { locator: byRole, clickedLabel: text, beforeKey };
     }
     throw new Error(`Conversation named '${name}' not found (exact match) using selector '${selectors.conversationItem}'.`);
   }
   if (index >= count) throw new Error(`Conversation index ${index} out of range (found ${count} items).`);
   const item = items.nth(index);
   const label = ((await item.textContent().catch(() => '')) || '').trim() || null;
-  await item.click();
-  return { clickedLabel: label, beforeKey };
+  return { locator: item, clickedLabel: label, beforeKey };
+}
+
+export async function clickResolvedConversation(target: ResolvedConversationTarget): Promise<{ clickedLabel: string | null; beforeKey: string | null }> {
+  await target.locator.click();
+  return { clickedLabel: target.clickedLabel, beforeKey: target.beforeKey };
+}
+
+export async function clickConversation(page: Page, selectors: SelectorConfig, index: number, name?: string): Promise<{ clickedLabel: string | null; beforeKey: string | null }> {
+  const target = await resolveConversationTarget(page, selectors, index, name);
+  return clickResolvedConversation(target);
 }
 
 export async function waitForConversationChange(page: Page, selectors: SelectorConfig, beforeKey: string | null, expectedName: string | undefined, timeoutMs: number): Promise<void> {

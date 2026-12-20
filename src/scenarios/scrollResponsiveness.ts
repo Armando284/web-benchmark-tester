@@ -1,4 +1,4 @@
-import { clickConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, resolveScrollSelector } from '../browser/helpers.js';
+import { resolveConversationTarget, clickResolvedConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, resolveScrollSelector } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -11,8 +11,9 @@ export async function runScrollResponsiveness(ctx: ScenarioContext, config: Benc
   const notes: string[] = [];
   try {
     const { conversationIndex, conversationName, scrollSteps, scrollDistancePx } = config.scenarios.scrollResponsiveness;
-    // Navigate to target conversation first
-    const clicked = await clickConversation(ctx.page, config.selectors, conversationIndex, conversationName);
+    // Navigate to target conversation first (resolve before timer)
+    const target = await resolveConversationTarget(ctx.page, config.selectors, conversationIndex, conversationName);
+    const clicked = await clickResolvedConversation(target);
     await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, conversationName, config.timeoutMs);
     await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
     await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 1000, timeoutMs: 15000 });

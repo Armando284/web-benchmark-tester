@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange, stableDeltaMs } from '../browser/helpers.js';
+import { resolveConversationTarget, clickResolvedConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange, stableDeltaMs } from '../browser/helpers.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
@@ -6,10 +6,11 @@ import { metric, baseResult, invalidateMissingRequiredMetrics, type ScenarioCont
 import type { BenchmarkConfig } from '../types/index.js';
 
 async function visit(ctx: ScenarioContext, config: BenchmarkConfig, index: number, name?: string) {
+  const target = await resolveConversationTarget(ctx.page, config.selectors, index, name);
   const beforeNet = ctx.network.snapshot();
   const beforeLt = await snapshotLongTaskCount(ctx.page);
   const t0 = Date.now();
-  const clicked = await clickConversation(ctx.page, config.selectors, index, name);
+  const clicked = await clickResolvedConversation(target);
   await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, name, config.timeoutMs);
   await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
   const tFirst = Date.now();

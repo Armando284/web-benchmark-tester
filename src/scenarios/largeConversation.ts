@@ -1,4 +1,4 @@
-import { clickConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, resolveScrollSelector, stableDeltaMs } from '../browser/helpers.js';
+import { resolveConversationTarget, clickResolvedConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, resolveScrollSelector, stableDeltaMs } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary, summarizeEndpoint } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -11,11 +11,12 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
   const notes: string[] = [];
   try {
     const { conversationIndex, conversationName, scrollSteps } = config.scenarios.largeConversation;
+    const target = await resolveConversationTarget(ctx.page, config.selectors, conversationIndex, conversationName);
     const beforeNet = ctx.network.snapshot();
     const beforeLt = await snapshotLongTaskCount(ctx.page);
     const actionStartWallMs = Date.now();
     const t0 = Date.now();
-    const clicked = await clickConversation(ctx.page, config.selectors, conversationIndex, conversationName);
+    const clicked = await clickResolvedConversation(target);
     await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, conversationName, config.timeoutMs);
     await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
     const tFirst = Date.now();

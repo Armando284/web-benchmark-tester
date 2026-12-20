@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange, stableDeltaMs } from '../browser/helpers.js';
+import { clickConversation, resolveConversationTarget, clickResolvedConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange, stableDeltaMs } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -6,11 +6,12 @@ import { metric, baseResult, collectReplyCountAndQuiesce, invalidateMissingRequi
 import type { BenchmarkConfig } from '../types/index.js';
 
 async function measureSwitch(ctx: ScenarioContext, config: BenchmarkConfig, targetIndex: number, targetName: string | undefined, prefix: string) {
+  const target = await resolveConversationTarget(ctx.page, config.selectors, targetIndex, targetName);
   const beforeNet = ctx.network.snapshot();
   const beforeLt = await snapshotLongTaskCount(ctx.page);
   const actionStartWallMs = Date.now();
   const t0 = Date.now();
-  const clicked = await clickConversation(ctx.page, config.selectors, targetIndex, targetName);
+  const clicked = await clickResolvedConversation(target);
   await waitForConversationChange(ctx.page, config.selectors, clicked.beforeKey, targetName, config.timeoutMs);
   await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
   const tFirst = Date.now();
