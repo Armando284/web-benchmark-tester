@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { runPreflight } from '../src/browser/preflight.js';
+import { loadBenchmarkConfig } from '../src/config/load.js';
 
 const baseConfig: any = {
   timeoutMs: 5000,
@@ -21,30 +22,56 @@ const baseConfig: any = {
   },
 };
 
-function fakePage(opts: { hasItems?: boolean; hasHistory?: boolean; hasHeader?: boolean; hasScroll?: boolean; apiUrl?: string }) {
+function fakePage(opts: { hasItems?: boolean; hasHistory?: boolean; hasHeader?: boolean; hasScroll?: boolean; apiUrl?: string; failName?: string }) {
   const handlers: Record<string, Function[]> = {};
-  const makeLoc = (sel: string): any => ({
-    first: () => makeLoc(sel),
-    waitFor: async ({ state }: any) => {
-      if (sel === '#login' && state === 'visible') return;
-      if (sel === '.item' && state === 'visible') { if (opts.hasItems === false) throw new Error('no items'); return; }
-      if (sel === '.msg' && state === 'visible') return;
-      if (sel === 'h1' && state === 'visible') { if (opts.hasHeader === false) throw new Error('no header'); return; }
-      return;
-    },
-    count: async () => { if (sel === '.item') return opts.hasItems === false ? 0 : 3; if (sel === '.msg') return 5; return 1; },
-    nth: (_i: number) => ({
-      click: async () => {},
-      locator: (_s: string) => ({ first: () => ({ textContent: async () => (_i === 0 ? 'deployments' : _i === 2 ? 'platform' : 'kaia') }) }),
-      textContent: async () => (_i === 0 ? 'deployments' : _i === 2 ? 'platform' : 'kaia'),
-    }),
-    textContent: async () => 'deployments',
-    isVisible: async () => true,
-    filter: () => ({ waitFor: async () => {} }),
-    locator: (_s: string) => makeLoc(_s),
-  });
+  const clicks: string[] = [];
+  const names = ['deployments','kaia','platform'];
+  const makeLoc = (sel: string): any => {
+    const loc: any = {
+      first: () => loc,
+      waitFor: async ({ state }: any) => {
+        if (sel === '#login' && state === 'visible') return;
+        if ((sel === '.item' || sel.includes('data-channel-row')) && state === 'visible') { if (opts.hasItems === false) throw new Error('no items'); return; }
+        if (sel === '.msg' || sel.includes('data-message-id')) { if (state === 'visible') return; }
+        if (sel === 'h1' && state === 'visible') { if (opts.hasHeader === false) throw new Error('no header'); return; }
+        return;
+      },
+      count: async () => {
+        if (sel === '.item' || sel.includes('data-channel-row')) return opts.hasItems === false ? 0 : 3;
+        if (sel === '.msg' || sel.includes('data-message-id')) return 5;
+        return 1;
+      },
+      nth: (_i: number) => {
+        const item: any = {
+          click: async () => { const n = names[_i] ?? `idx:${_i}`; clicks.push(n); if (opts.failName && n === opts.failName) throw new Error('click failed'); },
+          locator: (_s: string) => ({ first: () => ({ textContent: async () => (names[_i] ?? '') }) }),
+          textContent: async () => (names[_i] ?? ''),
+        };
+        return item;
+      },
+      textContent: async () => (names[0] ?? ''),
+      isVisible: async () => true,
+      filter: ({ hasText }: any) => {
+        const f: any = {
+          first: () => f,
+          waitFor: async () => {
+            const needle = hasText instanceof RegExp ? names.find(n=>hasText.test(n)) : String(hasText);
+            if (opts.failName && needle === opts.failName) throw new Error('not found');
+          },
+          click: async () => { const needle = hasText instanceof RegExp ? names.find(n=>hasText.test(n)) : String(hasText); if (needle) clicks.push(needle); },
+          count: async () => 1,
+        };
+        return f;
+      },
+      locator: (_s: string) => makeLoc(_s),
+      getByRole: () => ({ first: () => ({ count: async () => 0, click: async () => {}, textContent: async () => '' }) }),
+    };
+    return loc;
+  };
   let msgId = 'm0';
-  return {
+  let lastClicked = '';
+  const page: any = {
+    clicks,
     on: (ev: string, cb: Function) => { (handlers[ev] ??= []).push(cb); if (ev === 'request' && opts.apiUrl) cb({ url: () => opts.apiUrl }); },
     goto: async () => {},
     locator: (sel: string) => makeLoc(sel),
@@ -52,12 +79,24 @@ function fakePage(opts: { hasItems?: boolean; hasHistory?: boolean; hasHeader?: 
     waitForTimeout: async () => {},
     evaluate: async (_fn: any, arg: any) => {
       if (arg?.containerSel) return opts.hasScroll === false ? { ok: false, reason: 'no scroll' } : { ok: true };
-      if (typeof arg === 'string' && arg === '#total') return opts.hasHistory === false ? null : 123;
-      if (arg?.messageSel) { msgId = msgId === 'm0' ? 'm1' : msgId === 'm1' ? 'm2' : 'm3'; const header = msgId === 'm1' ? 'deployments' : msgId === 'm2' ? 'platform' : 'kaia'; return JSON.stringify({ msgId, header }); }
+      if (typeof arg === 'string') return opts.hasHistory === false ? null : 123; // readHistoryTotal selector
+      if (arg?.messageSel) {
+        // advance header based on last click to satisfy waitForConversationChange
+        lastClicked = clicks[clicks.length - 1] ?? lastClicked;
+        const header = lastClicked || 'deployments';
+        msgId = msgId === 'm0' ? 'm1' : msgId === 'm1' ? 'm2' : msgId === 'm2' ? 'm3' : 'm4';
+        return JSON.stringify({ msgId, header });
+      }
       return null;
     },
-    waitForFunction: async () => {},
+    waitForFunction: async (_fn: any, arg: any) => {
+      // succeed immediately for our fake
+      return;
+    },
   };
+  // wrap click to record lastClicked
+  const origMakeLoc = makeLoc;
+  return page;
 }
 
 describe('runPreflight', () => {
@@ -69,5 +108,35 @@ describe('runPreflight', () => {
       createContext: async () => ({ page, close: async () => {} }),
     });
     expect(res.problems.some(p => p.kind === 'historyTotal' && /historyTotal selector not found/.test(p.message))).toBe(true);
+  });
+
+  it('validates configured conversations when scenarioFilter is undefined', async () => {
+    const { config } = await loadBenchmarkConfig('benchmark.config.json');
+    (config as any).scenarioFilter = undefined;
+    const page = fakePage({ hasItems: true, hasHistory: true, hasHeader: true, hasScroll: true, apiUrl: 'https://workers-dev.kaiban.io/agi/klack/v/0.29.178/api/channels' });
+    const res = await runPreflight(config as any, [{ name: 'baseline', url: 'https://x/apps/klack/0.29.177/', label: 'b' } as any], {
+      hasAuthState: async () => true,
+      launchBrowser: async () => ({ close: async () => {} }) as any,
+      createContext: async () => ({ page, close: async () => {} }),
+    });
+    // should attempt the named conversations from config (deployments, kaia, platform)
+    const clicks = page.clicks.join(',');
+    expect(clicks).toContain('deployments');
+    expect(clicks).toContain('kaia');
+    expect(clicks).toContain('platform');
+    expect(res.problems.length).toBe(0);
+  });
+
+  it('names the conversation when opening fails', async () => {
+    const { config } = await loadBenchmarkConfig('benchmark.config.json');
+    (config as any).scenarioFilter = ['open-conversation'];
+    (config as any).scenarios.openConversation.conversationName = 'platform';
+    const page = fakePage({ hasItems: true, hasHistory: true, hasHeader: true, hasScroll: true, apiUrl: 'https://workers-dev.kaiban.io/agi/klack/v/0.29.178/api/channels', failName: 'platform' });
+    const res = await runPreflight(config as any, [{ name: 'baseline', url: 'https://x/apps/klack/0.29.177/', label: 'b' } as any], {
+      hasAuthState: async () => true,
+      launchBrowser: async () => ({ close: async () => {} }) as any,
+      createContext: async () => ({ page, close: async () => {} }),
+    });
+    expect(res.problems.some(p => p.kind === 'conversation' && p.message.includes('"platform"'))).toBe(true);
   });
 });

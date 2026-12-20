@@ -9,6 +9,7 @@ import {
   waitForFirstVisibleMessage,
   waitForLogin,
 } from './helpers.js';
+import { resolveScenarios } from '../config/load.js';
 import type { BenchmarkConfig, PreflightProblem, PreflightResult, RunTarget } from '../types/index.js';
 
 interface ConversationRef { name?: string | undefined; index: number; source: string }
@@ -16,15 +17,15 @@ interface ConversationRef { name?: string | undefined; index: number; source: st
 function collectConversationRefs(config: BenchmarkConfig): ConversationRef[] {
   const refs: ConversationRef[] = [];
   const sc = config.scenarios ?? {};
-  const scenarioFilter = config.scenarioFilter ?? [];
-  if (scenarioFilter.includes('open-conversation')) refs.push({ index: sc.openConversation?.conversationIndex ?? 0, name: sc.openConversation?.conversationName ?? undefined, source: 'openConversation' });
-  if (scenarioFilter.includes('switch-conversations')) {
+  const selected = new Set(resolveScenarios(config));
+  if (selected.has('open-conversation')) refs.push({ index: sc.openConversation?.conversationIndex ?? 0, name: sc.openConversation?.conversationName ?? undefined, source: 'openConversation' });
+  if (selected.has('switch-conversations')) {
     refs.push({ index: sc.switchConversations?.firstIndex ?? 0, name: sc.switchConversations?.firstName ?? undefined, source: 'switchConversations.first' });
     refs.push({ index: sc.switchConversations?.secondIndex ?? 1, name: sc.switchConversations?.secondName ?? undefined, source: 'switchConversations.second' });
   }
-  if (scenarioFilter.includes('large-conversation')) refs.push({ index: sc.largeConversation?.conversationIndex ?? 2, name: sc.largeConversation?.conversationName ?? undefined, source: 'largeConversation' });
-  if (scenarioFilter.includes('scroll-responsiveness')) refs.push({ index: sc.scrollResponsiveness?.conversationIndex ?? 0, name: sc.scrollResponsiveness?.conversationName ?? undefined, source: 'scrollResponsiveness' });
-  if (scenarioFilter.includes('return-to-conversation')) {
+  if (selected.has('large-conversation')) refs.push({ index: sc.largeConversation?.conversationIndex ?? 2, name: sc.largeConversation?.conversationName ?? undefined, source: 'largeConversation' });
+  if (selected.has('scroll-responsiveness')) refs.push({ index: sc.scrollResponsiveness?.conversationIndex ?? 0, name: sc.scrollResponsiveness?.conversationName ?? undefined, source: 'scrollResponsiveness' });
+  if (selected.has('return-to-conversation')) {
     refs.push({ index: sc.returnToConversation?.firstIndex ?? 0, name: sc.returnToConversation?.firstName ?? undefined, source: 'returnToConversation.first' });
     refs.push({ index: sc.returnToConversation?.secondIndex ?? 1, name: sc.returnToConversation?.secondName ?? undefined, source: 'returnToConversation.second' });
   }
@@ -53,6 +54,7 @@ export async function runPreflight(config: BenchmarkConfig, targets: RunTarget[]
   const problems: PreflightProblem[] = [];
   const observedWorkerBase: { baseline?: string; optimized?: string } = {};
   const conversationRefs = collectConversationRefs(config);
+  const verbose = process.env.BENCHMARK_VERBOSE === '1';
 
   for (const target of targets) {
     const okAuth = deps.hasAuthState ? await deps.hasAuthState(target.name) : await hasAuthState(target.name);
@@ -90,58 +92,85 @@ export async function runPreflight(config: BenchmarkConfig, targets: RunTarget[]
         const m = u.pathname.match(/^(.*\/v\/[^/]+)\//) || u.pathname.match(/^(.*\/klack)\//);
         const base = `${u.origin}${m?.[1] ?? ''}`;
         observedWorkerBase[target.name] = base;
+        if (verbose) console.log(`[verbose] PREFLIGHT ${target.name} observed worker base: ${base}`);
       }
 
+      if (conversationRefs.length === 0) {
+        problems.push({ environment: target.name, kind: 'conversation', message: `PREFLIGHT ${target.name}: no conversations to validate (scenarioFilter excluded all?)` });
+      }
+
+      // Open each configured conversation once and reuse visits for header/scroll/history checks.
+      const opened = new Map<string, { ref: ConversationRef; tMs: number }>();
       for (const ref of conversationRefs) {
+        const key = ref.name ? `name:${ref.name.toLowerCase()}` : `idx:${ref.index}`;
+        if (opened.has(key)) continue;
         const label = ref.name ? `"${ref.name}"` : `index ${ref.index}`;
         try {
+          const t0 = Date.now();
           const click = await clickConversation(page, config.selectors, ref.index, ref.name);
           await waitForConversationChange(page, config.selectors, click.beforeKey, ref.name, Math.min(config.timeoutMs, 15000));
           await waitForFirstVisibleMessage(page, config.selectors, Math.min(config.timeoutMs, 15000));
+          const tMs = Date.now() - t0;
+          opened.set(key, { ref, tMs });
+          if (verbose) console.log(`[verbose] PREFLIGHT ${target.name} opened ${label} (${ref.source}) in ${tMs}ms`);
         } catch (err) {
           problems.push({ environment: target.name, kind: 'conversation', message: `PREFLIGHT ${target.name}: conversation ${label} (${ref.source}) could not be opened (${err instanceof Error ? err.message : String(err)}).` });
-          continue;
         }
       }
 
       // Check historyTotal in the large conversation if configured
       if (config.selectors.historyTotal && conversationRefs.some(r => r.source === 'largeConversation')) {
         const large = conversationRefs.find(r => r.source === 'largeConversation')!;
+        const key = large.name ? `name:${large.name.toLowerCase()}` : `idx:${large.index}`;
+        if (!opened.has(key)) {
+          problems.push({ environment: target.name, kind: 'historyTotal', message: `PREFLIGHT ${target.name}: could not verify historyTotal because large conversation was not opened.` });
+        } else {
+          try {
+            const total = await readHistoryTotal(page, config.selectors);
+            if (total === null) {
+              problems.push({ environment: target.name, kind: 'historyTotal', message: `PREFLIGHT ${target.name}: historyTotal selector not found (selector ${config.selectors.historyTotal}). Is this version older than 0.29.17x?` });
+            }
+          } catch (err) {
+            problems.push({ environment: target.name, kind: 'historyTotal', message: `PREFLIGHT ${target.name}: could not verify historyTotal (${err instanceof Error ? err.message : String(err)}).` });
+          }
+        }
+      }
+
+      // Check conversationHeader if configured (reuse first opened conversation)
+      if (config.selectors.conversationHeader) {
+        if (opened.size === 0) {
+          problems.push({ environment: target.name, kind: 'conversationHeader', message: `PREFLIGHT ${target.name}: conversationHeader cannot be validated because no conversation was opened.` });
+        } else {
+          try {
+            const header = page.locator(config.selectors.conversationHeader).first();
+            await header.waitFor({ state: 'visible', timeout: 5000 });
+          } catch (err) {
+            problems.push({ environment: target.name, kind: 'conversationHeader', message: `PREFLIGHT ${target.name}: conversationHeader selector not found/visible (${config.selectors.conversationHeader}): ${err instanceof Error ? err.message : String(err)}.` });
+          }
+        }
+      }
+
+      // Check scroll container on large/scroll conversation (reuse opened visit when possible)
+      if (config.selectors.scrollContainer || conversationRefs.length > 0) {
         try {
-          const click = await clickConversation(page, config.selectors, large.index, large.name);
-          await waitForConversationChange(page, config.selectors, click.beforeKey, large.name, Math.min(config.timeoutMs, 15000));
-          await waitForFirstVisibleMessage(page, config.selectors, Math.min(config.timeoutMs, 15000));
-          const total = await readHistoryTotal(page, config.selectors);
-          if (total === null) {
-            problems.push({ environment: target.name, kind: 'historyTotal', message: `PREFLIGHT ${target.name}: historyTotal selector not found (selector ${config.selectors.historyTotal}). Is this version older than 0.29.17x?` });
+          const large = conversationRefs.find(r => r.source === 'largeConversation' || r.source === 'scrollResponsiveness') ?? conversationRefs[0];
+          if (!large) {
+            problems.push({ environment: target.name, kind: 'scrollContainer', message: `PREFLIGHT ${target.name}: scroll container cannot be validated because no conversation was opened.` });
+          } else {
+            const key = large.name ? `name:${large.name.toLowerCase()}` : `idx:${large.index}`;
+            if (!opened.has(key)) {
+              const label = large.name ? `"${large.name}"` : `index ${large.index}`;
+              const click = await clickConversation(page, config.selectors, large.index, large.name);
+              await waitForConversationChange(page, config.selectors, click.beforeKey, large.name, Math.min(config.timeoutMs, 15000));
+              await waitForFirstVisibleMessage(page, config.selectors, Math.min(config.timeoutMs, 15000));
+              opened.set(key, { ref: large, tMs: 0 });
+              if (verbose) console.log(`[verbose] PREFLIGHT ${target.name} opened ${label} for scroll validation`);
+            }
+            await resolveScrollSelector(page, config.selectors);
           }
         } catch (err) {
-          problems.push({ environment: target.name, kind: 'historyTotal', message: `PREFLIGHT ${target.name}: could not verify historyTotal (${err instanceof Error ? err.message : String(err)}).` });
+          problems.push({ environment: target.name, kind: 'scrollContainer', message: `PREFLIGHT ${target.name}: scroll container could not be resolved (${err instanceof Error ? err.message : String(err)}).` });
         }
-      }
-
-      // Check conversationHeader if configured
-      if (config.selectors.conversationHeader) {
-        try {
-          const ref = conversationRefs[0] ?? { index: 0, name: undefined, source: 'default' };
-          const click = await clickConversation(page, config.selectors, ref.index, ref.name);
-          await waitForConversationChange(page, config.selectors, click.beforeKey, ref.name, Math.min(config.timeoutMs, 15000));
-          const header = page.locator(config.selectors.conversationHeader).first();
-          await header.waitFor({ state: 'visible', timeout: 5000 });
-        } catch (err) {
-          problems.push({ environment: target.name, kind: 'conversationHeader', message: `PREFLIGHT ${target.name}: conversationHeader selector not found/visible (${config.selectors.conversationHeader}): ${err instanceof Error ? err.message : String(err)}.` });
-        }
-      }
-
-      // Check scroll container on large conversation
-      try {
-        const large = conversationRefs.find(r => r.source === 'largeConversation' || r.source === 'scrollResponsiveness') ?? conversationRefs[0] ?? { index: 0, name: undefined };
-        const click = await clickConversation(page, config.selectors, large.index, large.name);
-        await waitForConversationChange(page, config.selectors, click.beforeKey, large.name, Math.min(config.timeoutMs, 15000));
-        await waitForFirstVisibleMessage(page, config.selectors, Math.min(config.timeoutMs, 15000));
-        await resolveScrollSelector(page, config.selectors);
-      } catch (err) {
-        problems.push({ environment: target.name, kind: 'scrollContainer', message: `PREFLIGHT ${target.name}: scroll container could not be resolved (${err instanceof Error ? err.message : String(err)}).` });
       }
 
 
