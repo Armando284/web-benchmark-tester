@@ -8,7 +8,7 @@ function num(v: number | null | undefined): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
-export function generateInsights(scenarios: ScenarioComparison[]): Insight[] {
+export function generateInsights(scenarios: ScenarioComparison[], opts?: { workerCacheGapMs?: number }): Insight[] {
   const insights: Insight[] = [];
   let id = 1;
   const push = (i: Omit<Insight, 'id'>) => insights.push({ id: `insight-${id++}`, ...i });
@@ -198,6 +198,7 @@ export function generateInsights(scenarios: ScenarioComparison[]): Insight[] {
 
 
   // Server-timing platform call attribution (primary card metric)
+  const workerCacheGapMs = opts?.workerCacheGapMs ?? 0;
   for (const sc of scenarios) {
     const get = (n:string)=>sc.metrics.find((m: any)=>m.metricName===n);
     const totalReplies = get('totalPerMessageReplyCalls');
@@ -210,9 +211,8 @@ export function generateInsights(scenarios: ScenarioComparison[]): Insight[] {
     const rc = get('replyCountRequests');
     const sawMessages = (msgReqs?.baseline?.median ?? 0) > 0 || (msgReqs?.optimized?.median ?? 0) > 0 || (rc?.baseline?.median ?? 0) > 0 || (rc?.optimized?.median ?? 0) > 0;
     const hasAnyServerTiming = [totalReplies, platform, replies, kv, rcReplies, rcPlatform].some(m => (m?.baseline?.median != null) || (m?.optimized?.median != null));
-    if (sawMessages && !hasAnyServerTiming) {
-      push({ scenario: sc.scenario, evidence: [msgReqs ? `${msgReqs.metricName}: ${msgReqs.baseline?.median ?? 'n/a'} -> ${msgReqs.optimized?.median ?? 'n/a'}` : 'messageRequests n/a', rc ? `${rc.metricName}: ${rc.baseline?.median ?? 'n/a'} -> ${rc.optimized?.median ?? 'n/a'}` : 'replyCountRequests n/a', 'No Server-Timing headers observed on /messages or /reply-counts.'], potentialBottleneck: 'Reply-count card attribution unavailable because Server-Timing headers were not observed.', recommendation: 'Confirm the server emits Server-Timing (p-*;dur=...) on /messages and /reply-counts and that responses are visible to CDP; rerun with --verbose.', confidence: 'high', category: 'network', priority: 'high', isHypothesis: false });
-      continue;
+    if (workerCacheGapMs < 600000 && (totalReplies?.baseline?.median ?? null) !== null && (totalReplies?.baseline?.median as number) < 1) {
+      push({ scenario: sc.scenario, evidence: [`${totalReplies?.metricName ?? 'totalPerMessageReplyCalls'} baseline median=${totalReplies?.baseline?.median ?? 'n/a'}`, `workerCacheGapMs=${workerCacheGapMs}`], potentialBottleneck: 'El baseline emite casi cero llamadas por mensaje: la caché del worker estaba caliente.', recommendation: 'Repite con el protocolo de worker frío antes de concluir que no hay mejora.', confidence: 'high', category: 'network', priority: 'high', isHypothesis: false });
     }
     if (sawMessages && !hasAnyServerTiming) {
       push({ scenario: sc.scenario, evidence: [msgReqs ? `${msgReqs.metricName}: ${msgReqs.baseline?.median ?? 'n/a'} -> ${msgReqs.optimized?.median ?? 'n/a'}` : 'messageRequests n/a', rc ? `${rc.metricName}: ${rc.baseline?.median ?? 'n/a'} -> ${rc.optimized?.median ?? 'n/a'}` : 'replyCountRequests n/a', 'No Server-Timing headers observed on /messages or /reply-counts.'], potentialBottleneck: 'Reply-count card attribution unavailable because Server-Timing headers were not observed.', recommendation: 'Confirm the server emits Server-Timing (p-*;dur=...) on /messages and /reply-counts and that responses are visible to CDP; rerun with --verbose.', confidence: 'high', category: 'network', priority: 'high', isHypothesis: false });

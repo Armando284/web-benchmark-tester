@@ -10,6 +10,7 @@
   "runMode": "cold",
   "networkThrottling": "unthrottled",
   "alternating": true,
+  "workerCacheGapMs": 0,
   "timeoutMs": 60000,
   "networkQuiesceMs": 1500,
   "networkIgnoreUrlPatterns": [
