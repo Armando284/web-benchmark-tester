@@ -19,6 +19,11 @@ const metadata: RunMetadata = {
   baseline: { url: 'https://base.example', label: 'baseline' },
   optimized: { url: 'https://opt.example', label: 'optimized' },
   scenarios: ['open-conversation'],
+  serverStateCaveats: [
+    'Las iteraciones comparten el estado de servidor del mismo usuario (auth/storageState compartido por entorno).',
+    'Cold browser context no implica cold server-side caches/KV/worker state; los warmups y la primera corrida pueden calentar estado del worker/KV.',
+    'Abrir una conversación y quedarse al final envía POST /api/channels/:id/read: el estado de lectura del usuario cambia en el servidor. El preflight también abre las conversaciones configuradas, por lo que ese estado ya se alteró antes de la primera iteración.',
+  ],
 };
 
 function mkScenario(): ScenarioComparison {
@@ -67,6 +72,8 @@ describe('reporting', () => {
     expect(html).toContain('Limitaciones del estado de servidor');
     expect(html).toContain('Primera iteración medida');
     expect(html).toContain('Llamadas por mensaje para contar respuestas');
+    expect(html).toContain('POST /api/channels/:id/read');
+    expect(html).not.toContain('No server-state caveats recorded.');
     expect(html).toContain('Measurement limitations');
   });
 });

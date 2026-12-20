@@ -43,6 +43,7 @@ export const benchmarkConfigSchema = z.object({
     latencyMs: z.number().min(0),
   }).optional(),
   alternating: z.boolean().default(true),
+  workerCacheGapMs: z.number().int().min(0).default(0),
   timeoutMs: z.number().int().positive().default(60000),
   selectors: selectorConfigSchema.default({
     loginIndicator: "[data-testid='app-shell']",
@@ -131,6 +132,7 @@ export const runMetadataSchema = z.object({
   warmupIterations: z.number().int().min(0),
   measuredIterations: z.number().int().min(1),
   alternating: z.boolean(),
+  workerCacheGapMs: z.number().int().min(0).optional(),
   baseline: z.object({ url: z.string(), label: z.string(), commit: z.string().optional() }),
   optimized: z.object({ url: z.string(), label: z.string(), commit: z.string().optional() }),
   scenarios: z.array(scenarioNameSchema),

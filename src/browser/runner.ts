@@ -15,6 +15,70 @@ import { comparisonResultSchema, environmentRunResultSchema, runMetadataSchema }
 import { runPreflight, formatPreflightResult } from './preflight.js';
 import type { BenchmarkConfig, ComparisonResult, EnvironmentName, EnvironmentRunResult, RunMetadata, RunTarget, ScenarioIterationResult, ScenarioName } from '../types/index.js';
 import path from 'node:path';
+import { writeFile } from 'node:fs/promises';
+
+function sleep(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, ms)); }
+
+export function gapToWait(nowMs: number, lastEndMs: number | undefined, gapMs: number): number {
+  if (lastEndMs === undefined || lastEndMs === null || gapMs <= 0) return 0;
+  const elapsed = nowMs - lastEndMs;
+  return elapsed >= gapMs ? 0 : gapMs - elapsed;
+}
+
+
+export function buildRunMetadata(opts: {
+  runId: string;
+  startedAt: string;
+  finishedAt: string;
+  browserVersion: string;
+  os: string;
+  nodeVersion: string;
+  config: BenchmarkConfig;
+  baseline: RunTarget;
+  optimized: RunTarget;
+  scenarios: ScenarioName[];
+  configPath?: string;
+  preflight: { observedWorkerBase: { baseline?: string; optimized?: string } };
+}): RunMetadata {
+  const serverStateCaveats = [
+    'Las iteraciones comparten el estado de servidor del mismo usuario (auth/storageState compartido por entorno).',
+    'Cold browser context no implica cold server-side caches/KV/worker state; los warmups y la primera corrida pueden calentar estado del worker/KV.',
+    'Abrir una conversación y quedarse al final envía POST /api/channels/:id/read: el estado de lectura del usuario cambia en el servidor. El preflight también abre las conversaciones configuradas, por lo que ese estado ya se alteró antes de la primera iteración.',
+  ];
+  const authUsers = {
+    ...(process.env.BASELINE_AUTH_USER ? { baseline: process.env.BASELINE_AUTH_USER } : {}),
+    ...(process.env.OPTIMIZED_AUTH_USER ? { optimized: process.env.OPTIMIZED_AUTH_USER } : {}),
+  };
+  const metadata: RunMetadata = {
+    runId: opts.runId,
+    startedAt: opts.startedAt,
+    finishedAt: opts.finishedAt,
+    browserVersion: opts.browserVersion,
+    os: opts.os,
+    nodeVersion: opts.nodeVersion,
+    viewport: opts.config.viewport,
+    networkThrottling: opts.config.networkThrottling,
+    ...(opts.config.customThrottling ? { customThrottling: opts.config.customThrottling } : {}),
+    runMode: opts.config.runMode,
+    warmupIterations: opts.config.iterations.warmup,
+    measuredIterations: opts.config.iterations.measured,
+    alternating: opts.config.alternating,
+    ...(opts.config.workerCacheGapMs ? { workerCacheGapMs: opts.config.workerCacheGapMs } : {}),
+    baseline: { url: opts.baseline.url, label: opts.baseline.label, ...(opts.baseline.commit ? { commit: opts.baseline.commit } : {}) },
+    optimized: { url: opts.optimized.url, label: opts.optimized.label, ...(opts.optimized.commit ? { commit: opts.optimized.commit } : {}) },
+    scenarios: opts.scenarios,
+    ...(opts.configPath ? { configPath: opts.configPath } : {}),
+    notes: [
+      'Cold browser context does not imply cold server-side caches/KV/worker state.',
+      'For virtualized chats, prefer historyTotalMessages over DOM/message node counts.',
+      ...(opts.config.metadataNotes ?? []),
+    ],
+    serverStateCaveats,
+    ...(Object.keys(authUsers).length ? { authUsers } : {}),
+    ...(Object.keys(opts.preflight.observedWorkerBase).length ? { observedWorkerBase: opts.preflight.observedWorkerBase } : {}),
+  };
+  return metadata;
+}
 
 export interface BenchmarkRunOptions {
   config: BenchmarkConfig;
@@ -66,6 +130,7 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   const baselineResult: EnvironmentRunResult = { environment: 'baseline', url: baseline.url, label: baseline.label, ...(baseline.commit ? { commit: baseline.commit } : {}), iterations: [] };
   const optimizedResult: EnvironmentRunResult = { environment: 'optimized', url: optimized.url, label: optimized.label, ...(optimized.commit ? { commit: optimized.commit } : {}), iterations: [] };
 
+  const lastEndAt: Record<string, number> = {};
   // For each scenario run warmups then measured iterations
   for (const scenario of scenarios) {
     console.log(`\nScenario: ${scenario}`);
@@ -74,8 +139,15 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
       const order = iterationOrder(config.alternating, i);
       console.log(`  warmup ${i + 1}/${config.iterations.warmup} (${order.join(' then ')})`);
       for (const envName of order) {
+        const key = `${envName}:${scenario}`;
+        const waitMs = gapToWait(Date.now(), lastEndAt[key], config.workerCacheGapMs ?? 0);
+        if (waitMs > 0) {
+          console.log(`    waiting ${Math.ceil(waitMs / 1000)}s for worker cache gap (${envName}/${scenario})`);
+          await sleep(waitMs);
+        }
         const target = envName === 'baseline' ? baseline : optimized;
         const it = await runSingleIteration({ scenario, env: target, config, iteration: -(i + 1), warmup: true, browser: sharedBrowser });
+        lastEndAt[key] = Date.now();
         // do not store warmups as measured results, but log failures
         if (!it.success) console.warn(`    WARN warmup ${envName} failed: ${it.error}`);
       }
@@ -85,8 +157,15 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
       const order = iterationOrder(config.alternating, i);
       console.log(`  measured ${i + 1}/${config.iterations.measured} (${order.join(' then ')})`);
       for (const envName of order) {
+        const key = `${envName}:${scenario}`;
+        const waitMs = gapToWait(Date.now(), lastEndAt[key], config.workerCacheGapMs ?? 0);
+        if (waitMs > 0) {
+          console.log(`    waiting ${Math.ceil(waitMs / 1000)}s for worker cache gap (${envName}/${scenario})`);
+          await sleep(waitMs);
+        }
         const target = envName === 'baseline' ? baseline : optimized;
         const it = await runSingleIteration({ scenario, env: target, config, iteration: i + 1, warmup: false, browser: sharedBrowser });
+        lastEndAt[key] = Date.now();
         if (envName === 'baseline') baselineResult.iterations.push(it);
         else optimizedResult.iterations.push(it);
         const status = it.success ? 'ok' : `FAIL: ${it.error}`;
@@ -96,40 +175,20 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   }
 
   const finishedAt = nowIso();
-  const serverStateCaveats = [
-    'Las iteraciones comparten el estado de servidor del mismo usuario (auth/storageState compartido por entorno).',
-    'Cold browser context no implica cold server-side caches/KV/worker state; los warmups y la primera corrida pueden calentar estado del worker/KV.',
-    'Abrir una conversación puede ejecutar POST /api/channels/:id/read (side effect de estado); no se ejecuta durante preflight, pero sí puede ocurrir en escenarios medidos.',
-  ];
-  const authUsers = {
-    ...(process.env.BASELINE_AUTH_USER ? { baseline: process.env.BASELINE_AUTH_USER } : {}),
-    ...(process.env.OPTIMIZED_AUTH_USER ? { optimized: process.env.OPTIMIZED_AUTH_USER } : {}),
-  };
-  const metadata: RunMetadata = {
+  const metadata = buildRunMetadata({
     runId,
     startedAt,
     finishedAt,
     browserVersion,
     os: `${os.platform()} ${os.release()} (${os.arch()})`,
     nodeVersion: process.version,
-    viewport: config.viewport,
-    networkThrottling: config.networkThrottling,
-    ...(config.customThrottling ? { customThrottling: config.customThrottling } : {}),
-    runMode: config.runMode,
-    warmupIterations: config.iterations.warmup,
-    measuredIterations: config.iterations.measured,
-    alternating: config.alternating,
-    baseline: { url: baseline.url, label: baseline.label, ...(baseline.commit ? { commit: baseline.commit } : {}) },
-    optimized: { url: optimized.url, label: optimized.label, ...(optimized.commit ? { commit: optimized.commit } : {}) },
+    config,
+    baseline,
+    optimized,
     scenarios,
     ...(options.configPath ? { configPath: options.configPath } : {}),
-    notes: [
-      'Cold browser context does not imply cold server-side caches/KV/worker state.',
-      'For virtualized chats, prefer historyTotalMessages over DOM/message node counts.',
-      ...serverStateCaveats,
-      ...(config.metadataNotes ?? []),
-    ],
-  };
+    preflight,
+  });
 
   // Comparison
   const scenarioComparisons = scenarios.map((scenario) => {
@@ -165,8 +224,9 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   const reportPath = path.join(process.cwd(), 'results', 'reports', `${runId}.html`);
   const latestPath = path.join(process.cwd(), 'results', 'reports', 'latest.html');
   await ensureDir(path.dirname(reportPath));
-  await writeFile(reportPath, html);
-  await writeFile(latestPath, html);
+  await ensureDir(path.dirname(reportPath));
+  await writeFile(reportPath, html, 'utf8');
+  await writeFile(latestPath, html, 'utf8');
 
   console.log(`\nResults saved to: ${runDir}`);
   console.log(`Report: ${reportPath}`);
@@ -238,7 +298,3 @@ async function runSingleIteration(opts: {
   }
 }
 
-async function writeFile(filePath: string, content: string): Promise<void> {
-  await ensureDir(path.dirname(filePath));
-  await import('node:fs/promises').then(fs => fs.writeFile(filePath, content, 'utf8'));
-}

@@ -42,6 +42,7 @@ export interface BenchmarkConfig {
   networkThrottling: NetworkThrottling;
   customThrottling?: { downloadKbps: number; uploadKbps: number; latencyMs: number };
   alternating: boolean;
+  workerCacheGapMs: number;
   timeoutMs: number;
   selectors: SelectorConfig;
   scenarios: ScenarioConfig;
@@ -179,6 +180,7 @@ export interface RunMetadata {
   warmupIterations: number;
   measuredIterations: number;
   alternating: boolean;
+  workerCacheGapMs?: number;
   baseline: { url: string; label: string; commit?: string };
   optimized: { url: string; label: string; commit?: string };
   scenarios: ScenarioName[];

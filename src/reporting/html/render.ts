@@ -118,7 +118,10 @@ export function renderHtmlReport(input: {
     <section class="card section">
       <h2>Limitaciones del estado de servidor</h2>
       <ul>
-        ${(metadata.serverStateCaveats ?? ['No server-state caveats recorded.']).map(c=>`<li>${escapeHtml(c)}</li>`).join('')}
+        ${(() => { if (!metadata.serverStateCaveats || metadata.serverStateCaveats.length === 0) throw new Error('Missing metadata.serverStateCaveats (data bug)'); return metadata.serverStateCaveats.map(c=>`<li>${escapeHtml(c)}</li>`).join(''); })()}
+        <li>${escapeHtml((metadata.workerCacheGapMs ?? 0) < 600000
+          ? 'La caché en memoria del worker (30 s fresca, 10 min servible) puede estar caliente: el baseline puede emitir menos llamadas por mensaje de las que costaría en frío.'
+          : 'Caché en memoria del worker caducada entre iteraciones del mismo entorno y escenario.')}</li>
         ${metadata.authUsers ? `<li>Usuarios QA (metadata): baseline=${escapeHtml(metadata.authUsers.baseline ?? 'n/a')}, optimized=${escapeHtml(metadata.authUsers.optimized ?? 'n/a')}</li>` : ''}
         ${metadata.observedWorkerBase ? `<li>Worker base observado: baseline=${escapeHtml(metadata.observedWorkerBase.baseline ?? 'n/a')}, optimized=${escapeHtml(metadata.observedWorkerBase.optimized ?? 'n/a')}</li>` : ''}
       </ul>
@@ -289,13 +292,14 @@ function fmtPct(v: number | null | undefined): string {
 function humanScenario(name: string): string { return name.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()); }
 
 function primaryReplyMetric(comparison: ComparisonResult): string {
+  const lines: string[] = [];
   for (const sc of comparison.scenarios) {
     const m = sc.metrics.find(x => x.metricName === 'totalPerMessageReplyCalls');
     if (m && (m.baseline?.median != null || m.optimized?.median != null)) {
-      return `${humanScenario(sc.scenario)}: ${m.baseline?.median ?? 'n/a'} -> ${m.optimized?.median ?? 'n/a'} (${m.percentChange == null ? 'n/a' : `${m.percentChange.toFixed(2)}%`})`;
+      lines.push(`${humanScenario(sc.scenario)}: ${m.baseline?.median ?? 'n/a'} -> ${m.optimized?.median ?? 'n/a'} (${m.percentChange == null ? 'n/a' : `${m.percentChange.toFixed(2)}%`})`);
     }
   }
-  return 'n/d (sin Server-Timing en /messages o /reply-counts).';
+  return lines.length ? lines.join(' | ') : 'n/d (sin Server-Timing en /messages o /reply-counts).';
 }
 
 function renderFirstMeasuredTable(comparison: ComparisonResult): string {
