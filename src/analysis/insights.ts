@@ -14,6 +14,21 @@ export function generateInsights(scenarios: ScenarioComparison[]): Insight[] {
   const push = (i: Omit<Insight, 'id'>) => insights.push({ id: `insight-${id++}`, ...i });
 
   for (const sc of scenarios) {
+    const q = sc.quality;
+    if (q && q.failureRateGapPctPoints !== null && q.failureRateGapPctPoints > 10) {
+      push({
+        scenario: sc.scenario,
+        evidence: [
+          `Failure rate differs by ${q.failureRateGapPctPoints.toFixed(2)} percentage points (baseline ${q.baseline.failed}/${q.baseline.total}, optimized ${q.optimized.failed}/${q.optimized.total}).`,
+        ],
+        potentialBottleneck: 'Survivorship bias / instability: one environment had more failed iterations, so medians may exclude harder cases.',
+        recommendation: 'Inspect failed iteration errors and rerun until failure rates are comparable. Do not treat median improvements as valid when failure rates diverge materially.',
+        confidence: 'high',
+        category: 'inconclusive',
+        priority: 'high',
+        isHypothesis: false,
+      });
+    }
     const ttfm = getMetric(sc, 'timeToFirstVisibleMessageMs');
     const renderStable = getMetric(sc, 'timeToRenderingStableMs');
     const totalReq = getMetric(sc, 'totalRequests');
@@ -26,19 +41,21 @@ export function generateInsights(scenarios: ScenarioComparison[]): Insight[] {
     const fps = getMetric(sc, 'fpsApprox');
     const scrollDur = getMetric(sc, 'scrollOperationDurationMs');
     const failed = getMetric(sc, 'failedRequests');
-    const messages = getMetric(sc, 'messagesRendered');
+    const messagesRendered = getMetric(sc, 'messagesRendered');
+    const historyTotal = getMetric(sc, 'historyTotalMessages');
     const cacheBenefit = getMetric(sc, 'cacheBenefitMs');
 
-    // Functional regression: faster but fewer messages
-    if (ttfm && messages && ttfm.verdict === 'improvement' && messages.verdict === 'regression') {
+    // Functional/data mismatch: faster but different history total
+    if (ttfm && historyTotal && ttfm.verdict === 'improvement' && (historyTotal.verdict === 'regression' || historyTotal.verdict === 'inconclusive') && num(historyTotal.baseline?.median) && num(historyTotal.optimized?.median) && historyTotal.baseline!.median !== historyTotal.optimized!.median) {
       push({
         scenario: sc.scenario,
         evidence: [
-          `First-message latency improved (${fmt(ttfm)}) but rendered message count regressed (${fmt(messages)}).`,
+          `First-message latency improved (${fmt(ttfm)}) but history total differs (${fmt(historyTotal)}).`,
+          messagesRendered && (num(messagesRendered.baseline?.median) || num(messagesRendered.optimized?.median)) ? `Rendered DOM message nodes (virtualized, informational): ${fmt(messagesRendered)}.` : 'Rendered DOM message nodes not available.',
         ],
-        potentialBottleneck: 'Possible functional regression: faster render may reflect incomplete message loading or changed rendering behavior.',
-        recommendation: 'Verify message completeness manually and confirm scenario selectors/counting. Compare DOM snapshots and API responses for the same conversation.',
-        confidence: 'medium',
+        potentialBottleneck: 'Possible data/state mismatch: environments may be showing different conversation history (not an apples-to-apples performance win).',
+        recommendation: 'Confirm same conversation and same server-side history on both environments. Treat as inconclusive until history totals match.',
+        confidence: 'high',
         category: 'inconclusive',
         priority: 'high',
         isHypothesis: true,

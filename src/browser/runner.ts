@@ -95,6 +95,14 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   }
 
   const finishedAt = nowIso();
+  const serverStateCaveats = [
+    'Las iteraciones comparten el estado de servidor del mismo usuario.',
+    'Los warmups llenan las cachés del worker y los contadores KV de la versión optimizada: la comparación es de estado estable, no de arranque en frío del servidor.',
+  ];
+  const authUsers = {
+    ...(process.env.BASELINE_AUTH_USER ? { baseline: process.env.BASELINE_AUTH_USER } : {}),
+    ...(process.env.OPTIMIZED_AUTH_USER ? { optimized: process.env.OPTIMIZED_AUTH_USER } : {}),
+  };
   const metadata: RunMetadata = {
     runId,
     startedAt,

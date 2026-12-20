@@ -7,6 +7,22 @@ import { runLargeConversation } from './largeConversation.js';
 import { runScrollResponsiveness } from './scrollResponsiveness.js';
 import { runReturnToConversation } from './returnToConversation.js';
 
+function normalizeUrl(u: string): string {
+  try {
+    const x = new URL(u);
+    const p = x.pathname.replace(/\/+$/, '') || '/';
+    return `${x.origin}${p}`;
+  } catch {
+    return u.replace(/\/+$/, '');
+  }
+}
+
+async function ensureAtUrl(ctx: ScenarioContext, config: BenchmarkConfig, url: string): Promise<void> {
+  if (normalizeUrl(ctx.page.url()) !== normalizeUrl(url)) {
+    await ctx.page.goto(url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
+  }
+}
+
 export async function runScenario(
   scenario: ScenarioName,
   ctx: ScenarioContext,
@@ -17,20 +33,19 @@ export async function runScenario(
     case 'initial-load':
       return runInitialLoad(ctx, config, url);
     case 'open-conversation':
-      // For interaction scenarios we assume page is already on app; ensure we are at base URL.
-      if (!ctx.page.url().startsWith(url)) await ctx.page.goto(url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
+      await ensureAtUrl(ctx, config, url);
       return runOpenConversation(ctx, config);
     case 'switch-conversations':
-      if (!ctx.page.url().startsWith(url)) await ctx.page.goto(url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
+      await ensureAtUrl(ctx, config, url);
       return runSwitchConversations(ctx, config);
     case 'large-conversation':
-      if (!ctx.page.url().startsWith(url)) await ctx.page.goto(url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
+      await ensureAtUrl(ctx, config, url);
       return runLargeConversation(ctx, config);
     case 'scroll-responsiveness':
-      if (!ctx.page.url().startsWith(url)) await ctx.page.goto(url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
+      await ensureAtUrl(ctx, config, url);
       return runScrollResponsiveness(ctx, config);
     case 'return-to-conversation':
-      if (!ctx.page.url().startsWith(url)) await ctx.page.goto(url, { waitUntil: 'domcontentloaded', timeout: config.timeoutMs });
+      await ensureAtUrl(ctx, config, url);
       return runReturnToConversation(ctx, config);
     default: {
       const _exhaustive: never = scenario;

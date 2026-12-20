@@ -166,9 +166,10 @@ export function renderHtmlReport(input: {
         <li>Metrics are collected from real browser sessions (Playwright/Chromium) without modifying the target application.</li>
         <li>Worker-internal processing time is not measured (no app instrumentation). Network/DOM/long-task signals are proxies only.</li>
         <li>Network disappearance is not treated as proof of completion; DOM stability and network quiesce are proxies only.</li>
-        <li>Scroll FPS is approximate, based on requestAnimationFrame deltas during scripted scrolling (not compositor ground truth).</li>
+        <li>Scroll FPS is approximate, based on requestAnimationFrame deltas during scripted scrolling (not compositor ground truth). In headless runs prefer <code>maxFrameMs</code> and <code>longFrameCount</code> over <code>fpsApprox</code>.</li>
         <li>JS heap metrics are Chromium-specific and represent JS heap, not total process memory.</li>
         <li>Cold browser context does not imply cold server-side KV/caches/worker state.</li>
+        <li>First measured iteration per environment/scenario is reported separately in JSON because warmups can prime worker/KV state.</li>
         <li>For virtualized message lists, DOM/message node counts reflect rendered window, not total history size; prefer app-reported totals when available.</li>
         <li>Results can vary with backend load, data changes, local machine load, and authentication/session state. Interpret alongside confidence notes.</li>
       </ul>
@@ -184,6 +185,7 @@ function renderScenario(sc: ScenarioComparison): string {
   return `
     <section class="card section">
       <h3>${escapeHtml(humanScenario(sc.scenario))}</h3>
+      ${sc.quality ? `<p class="small"><strong>Run quality:</strong> baseline ${sc.quality.baseline.successful}/${sc.quality.baseline.total} successful (${sc.quality.baseline.failed} failed, ${sc.quality.baseline.failureRate.toFixed(1)}%), optimized ${sc.quality.optimized.successful}/${sc.quality.optimized.total} successful (${sc.quality.optimized.failed} failed, ${sc.quality.optimized.failureRate.toFixed(1)}%)${sc.quality.failureRateGapPctPoints !== null ? `, gap ${sc.quality.failureRateGapPctPoints.toFixed(1)} pp` : ''}.</p>` : ''}
       ${keyNames.length ? `
       <div class="card" style="padding:12px; margin-bottom:12px;">
         <div class="kpi-label">Key medians (baseline vs optimized)</div>

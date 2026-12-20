@@ -39,9 +39,12 @@ export async function collectLongTaskDelta(page: Page, startCount: number, nameP
   }, startCount);
   const method = 'PerformanceObserver(longtask) delta over scenario window';
   const lim = 'Long Task API is Chromium-specific and measures main-thread blocking tasks only.';
+  const countName = namePrefix ? `${namePrefix}LongTaskCount` : 'longTaskCount';
+  const totalName = namePrefix ? `${namePrefix}LongTaskTotalMs` : 'longTaskTotalMs';
+  const maxName = namePrefix ? `${namePrefix}LongTaskMaxMs` : 'longTaskMaxMs';
   return [
-    { name: `${namePrefix}LongTaskCount`, value: data.count, unit: 'count', collectionMethod: method, reliability: 'medium', limitation: lim },
-    { name: `${namePrefix}LongTaskTotalMs`, value: data.totalMs, unit: 'ms', collectionMethod: method, reliability: 'medium', limitation: lim },
-    { name: `${namePrefix}LongTaskMaxMs`, value: data.maxMs, unit: 'ms', collectionMethod: method, reliability: 'medium', limitation: lim },
+    { name: countName, value: data.count, unit: 'count', collectionMethod: method, reliability: 'medium', limitation: lim },
+    { name: totalName, value: data.totalMs, unit: 'ms', collectionMethod: method, reliability: 'medium', limitation: lim },
+    { name: maxName, value: data.maxMs, unit: 'ms', collectionMethod: method, reliability: 'medium', limitation: lim },
   ];
 }
