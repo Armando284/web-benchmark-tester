@@ -86,6 +86,7 @@ export function renderHtmlReport(input: {
       <h2>A. Executive summary</h2>
       <p><span class="pill ${assessmentPillClass(comparison.overallAssessment)}">${escapeHtml(comparison.overallAssessment.replace(/-/g, ' '))}</span></p>
       <p><strong>${escapeHtml(summary.headline)}</strong></p>
+      <div class="note" style="margin-top:10px"><strong>Llamadas por mensaje para contar respuestas (menor es mejor):</strong> ${escapeHtml(primaryReplyMetric(comparison))}</div>
       <p>${escapeHtml(summary.overallImpact)}</p>
       <div class="grid grid-3 section">
         <div class="card">
@@ -112,6 +113,20 @@ export function renderHtmlReport(input: {
         </div>
       </div>
       <p class="footnote">Note: This report compares measured browser behavior. It does not claim internal root causes without supporting evidence. A faster result that renders fewer messages is flagged as a potential functional regression.</p>
+    </section>
+
+    <section class="card section">
+      <h2>Limitaciones del estado de servidor</h2>
+      <ul>
+        ${(metadata.serverStateCaveats ?? ['No server-state caveats recorded.']).map(c=>`<li>${escapeHtml(c)}</li>`).join('')}
+        ${metadata.authUsers ? `<li>Usuarios QA (metadata): baseline=${escapeHtml(metadata.authUsers.baseline ?? 'n/a')}, optimized=${escapeHtml(metadata.authUsers.optimized ?? 'n/a')}</li>` : ''}
+        ${metadata.observedWorkerBase ? `<li>Worker base observado: baseline=${escapeHtml(metadata.observedWorkerBase.baseline ?? 'n/a')}, optimized=${escapeHtml(metadata.observedWorkerBase.optimized ?? 'n/a')}</li>` : ''}
+      </ul>
+    </section>
+
+    <section class="card section">
+      <h2>Primera iteración medida</h2>
+      ${renderFirstMeasuredTable(comparison)}
     </section>
 
     <section class="card section">
@@ -272,6 +287,35 @@ function fmtPct(v: number | null | undefined): string {
   return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
 }
 function humanScenario(name: string): string { return name.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()); }
+
+function primaryReplyMetric(comparison: ComparisonResult): string {
+  for (const sc of comparison.scenarios) {
+    const m = sc.metrics.find(x => x.metricName === 'totalPerMessageReplyCalls');
+    if (m && (m.baseline?.median != null || m.optimized?.median != null)) {
+      return `${humanScenario(sc.scenario)}: ${m.baseline?.median ?? 'n/a'} -> ${m.optimized?.median ?? 'n/a'} (${m.percentChange == null ? 'n/a' : `${m.percentChange.toFixed(2)}%`})`;
+    }
+  }
+  return 'n/d (sin Server-Timing en /messages o /reply-counts).';
+}
+
+function renderFirstMeasuredTable(comparison: ComparisonResult): string {
+  const rows = comparison.scenarios.map(sc => {
+    const b = sc.firstMeasuredIteration?.baseline;
+    const o = sc.firstMeasuredIteration?.optimized;
+    const pick = (it: any, name: string) => {
+      if (!it) return 'n/d';
+      if (it.success === false) return 'n/d (iteración fallida)';
+      const v = (it.metrics || []).find((m: any) => m.name === name)?.value;
+      return (v === null || v === undefined) ? 'n/d' : String(v);
+    };
+    return `<tr><td>${escapeHtml(humanScenario(sc.scenario))}</td>
+      <td>${escapeHtml(String(b?.iteration ?? 'n/d'))}${b?.success===false ? ' (fallida)' : ''}</td>
+      <td>${escapeHtml(pick(b,'timeToFirstVisibleMessageMs'))}</td><td>${escapeHtml(pick(b,'totalPerMessageReplyCalls'))}</td><td>${escapeHtml(pick(b,'messagePlatformCalls'))}</td><td>${escapeHtml(pick(b,'messagePlatformTimeMs'))}</td>
+      <td>${escapeHtml(String(o?.iteration ?? 'n/d'))}${o?.success===false ? ' (fallida)' : ''}</td>
+      <td>${escapeHtml(pick(o,'timeToFirstVisibleMessageMs'))}</td><td>${escapeHtml(pick(o,'totalPerMessageReplyCalls'))}</td><td>${escapeHtml(pick(o,'messagePlatformCalls'))}</td><td>${escapeHtml(pick(o,'messagePlatformTimeMs'))}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap"><table><thead><tr><th>Scenario</th><th>Base iter</th><th>Base TTFMV</th><th>Base reply calls</th><th>Base platform calls</th><th>Base platform ms</th><th>Opt iter</th><th>Opt TTFMV</th><th>Opt reply calls</th><th>Opt platform calls</th><th>Opt platform ms</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }

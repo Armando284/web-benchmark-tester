@@ -6,6 +6,7 @@ export interface MetricSeries {
   unit: MetricUnit;
   values: number[];
   reliability: MetricValue['reliability'];
+  reliabilities: MetricValue['reliability'][];
   collectionMethod: string;
   limitation?: string;
 }
@@ -27,11 +28,13 @@ export function extractMetricSeries(iterations: ScenarioIterationResult[], metri
   const limitationParts = [first.limitation].filter(Boolean) as string[];
   if (unitMismatch) limitationParts.push('Mixed units detected across iterations; comparison may be invalid.');
   if (methodMismatch) limitationParts.push('Mixed collection methods detected across iterations.');
+  const reliabilities = matching.map((m) => m.reliability);
   return {
     name: metricName,
     unit: first.unit,
     values,
     reliability: first.reliability,
+    reliabilities,
     collectionMethod: first.collectionMethod,
     ...(limitationParts.length ? { limitation: limitationParts.join(' ') } : {}),
   };
@@ -57,10 +60,21 @@ export function summarizeSeries(series: MetricSeries): ScenarioSummaryStats {
   };
 }
 
+function reliabilityRank(r: string): number {
+  return r === 'high' ? 3 : r === 'medium' ? 2 : r === 'estimated' ? 1 : 0;
+}
+function worstReliability(values: string[]): MetricValue['reliability'] {
+  if (values.length === 0) return 'low';
+  return values.reduce((w, r) => reliabilityRank(r) < reliabilityRank(w) ? r : w, values[0]!) as MetricValue['reliability'];
+}
+
 export function summarizeMetric(iterations: ScenarioIterationResult[], metricName: string): ScenarioSummaryStats | null {
   const series = extractMetricSeries(iterations, metricName);
   if (!series) return null;
-  return summarizeSeries(series);
+  const summary = summarizeSeries(series);
+  // Use lowest reliability seen across iterations for this metric.
+  summary.reliability = worstReliability(series.reliabilities);
+  return summary;
 }
 
 export function listMetricNames(iterations: ScenarioIterationResult[]): string[] {

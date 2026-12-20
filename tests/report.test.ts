@@ -64,6 +64,9 @@ describe('reporting', () => {
     expect(html).toContain('Executive summary');
     expect(html).toContain('Engineering analysis');
     expect(html).toContain('timeToFirstVisibleMessageMs');
+    expect(html).toContain('Limitaciones del estado de servidor');
+    expect(html).toContain('Primera iteración medida');
+    expect(html).toContain('Llamadas por mensaje para contar respuestas');
     expect(html).toContain('Measurement limitations');
   });
 });

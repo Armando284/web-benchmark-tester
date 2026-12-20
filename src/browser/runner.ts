@@ -12,15 +12,9 @@ import { generateInsights } from '../analysis/insights.js';
 import { buildExecutiveSummary, determineOverallAssessment } from '../reporting/executive-summary.js';
 import { renderHtmlReport } from '../reporting/html/render.js';
 import { comparisonResultSchema, environmentRunResultSchema, runMetadataSchema } from '../config/schema.js';
-import type { BenchmarkConfig, ComparisonResult, EnvironmentName, EnvironmentRunResult, RunMetadata, ScenarioIterationResult, ScenarioName } from '../types/index.js';
+import { runPreflight, formatPreflightResult } from './preflight.js';
+import type { BenchmarkConfig, ComparisonResult, EnvironmentName, EnvironmentRunResult, RunMetadata, RunTarget, ScenarioIterationResult, ScenarioName } from '../types/index.js';
 import path from 'node:path';
-
-export interface RunTarget {
-  name: EnvironmentName;
-  url: string;
-  label: string;
-  commit?: string;
-}
 
 export interface BenchmarkRunOptions {
   config: BenchmarkConfig;
@@ -41,6 +35,13 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
     if (!(await hasAuthState(env.name))) {
       throw new Error(`Missing auth state for ${env.name} (${authStatePath(env.name)}). Run: pnpm auth:${env.name}`);
     }
+  }
+
+  const preflight = await runPreflight(config, [baseline, optimized]);
+  console.log('Preflight:\n' + formatPreflightResult(preflight));
+  if (!preflight.ok) {
+    const errors = preflight.problems.filter((p) => !p.warning).map((p) => `- ${p.message}`).join('\n');
+    throw new Error(`Preflight failed. Fix issues before running iterations:\n${errors}`);
   }
 
   const sharedBrowser = await chromium.launch({
@@ -96,8 +97,9 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
 
   const finishedAt = nowIso();
   const serverStateCaveats = [
-    'Las iteraciones comparten el estado de servidor del mismo usuario.',
-    'Los warmups llenan las cachés del worker y los contadores KV de la versión optimizada: la comparación es de estado estable, no de arranque en frío del servidor.',
+    'Las iteraciones comparten el estado de servidor del mismo usuario (auth/storageState compartido por entorno).',
+    'Cold browser context no implica cold server-side caches/KV/worker state; los warmups y la primera corrida pueden calentar estado del worker/KV.',
+    'Abrir una conversación puede ejecutar POST /api/channels/:id/read (side effect de estado); no se ejecuta durante preflight, pero sí puede ocurrir en escenarios medidos.',
   ];
   const authUsers = {
     ...(process.env.BASELINE_AUTH_USER ? { baseline: process.env.BASELINE_AUTH_USER } : {}),
@@ -124,6 +126,7 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
     notes: [
       'Cold browser context does not imply cold server-side caches/KV/worker state.',
       'For virtualized chats, prefer historyTotalMessages over DOM/message node counts.',
+      ...serverStateCaveats,
       ...(config.metadataNotes ?? []),
     ],
   };

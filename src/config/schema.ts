@@ -138,6 +138,7 @@ export const runMetadataSchema = z.object({
   notes: z.array(z.string()).optional(),
   serverStateCaveats: z.array(z.string()).optional(),
   authUsers: z.object({ baseline: z.string().optional(), optimized: z.string().optional() }).optional(),
+  observedWorkerBase: z.object({ baseline: z.string().optional(), optimized: z.string().optional() }).optional(),
 });
 
 export const environmentRunResultSchema = z.object({

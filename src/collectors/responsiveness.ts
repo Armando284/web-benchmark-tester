@@ -102,7 +102,7 @@ export async function measureScrollResponsiveness(page: Page, opts: ScrollMeasur
   const scrollTopUnchanged = r.startScrollTop === r.endScrollTop;
   const metrics: MetricValue[] = [
     { name: 'scrollOperationDurationMs', value: r.durationMs, unit: 'ms', collectionMethod: 'performance.now around scripted scroll loop', reliability: 'high' },
-    { name: 'fpsApprox', value: r.fpsApprox, unit: 'fps', collectionMethod: '1000/avg(rAF delta) during scroll', reliability: 'low', limitation: limitation + ' In headless/without compositor this can look fixed at ~60Hz.' },
+    { name: 'fpsApprox', value: r.fpsApprox, unit: 'fps', collectionMethod: '1000/avg(rAF delta) during scroll', reliability: 'low', limitation: limitation + ' In headless/without compositor this can look fixed at ~60Hz. Prefer maxFrameMs/longFrameCount.' },
     { name: 'avgFrameMs', value: r.avgFrameMs, unit: 'ms', collectionMethod: 'average rAF delta during scroll', reliability: 'estimated', limitation },
     { name: 'maxFrameMs', value: r.maxFrameMs, unit: 'ms', collectionMethod: 'max rAF delta during scroll', reliability: 'estimated', limitation },
     { name: 'longFrameCount', value: r.longFrameCount, unit: 'count', collectionMethod: 'count of rAF deltas > 50ms during scroll', reliability: 'estimated', limitation },

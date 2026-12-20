@@ -145,6 +145,26 @@ export interface Insight {
   isHypothesis: boolean;
 }
 
+export interface PreflightProblem {
+  environment: EnvironmentName;
+  kind: 'auth' | 'login' | 'conversation' | 'historyTotal' | 'conversationHeader' | 'scrollContainer' | 'workerBase';
+  message: string;
+  warning?: boolean;
+}
+
+export interface PreflightResult {
+  ok: boolean;
+  problems: PreflightProblem[];
+  observedWorkerBase: { baseline?: string; optimized?: string };
+}
+
+export interface RunTarget {
+  name: EnvironmentName;
+  url: string;
+  label: string;
+  commit?: string;
+}
+
 export interface RunMetadata {
   runId: string;
   startedAt: string;
@@ -166,6 +186,7 @@ export interface RunMetadata {
   notes?: string[];
   serverStateCaveats?: string[];
   authUsers?: { baseline?: string; optimized?: string };
+  observedWorkerBase?: { baseline?: string; optimized?: string };
 }
 
 export interface EnvironmentRunResult {
