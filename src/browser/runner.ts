@@ -63,7 +63,7 @@ export function buildRunMetadata(opts: {
     warmupIterations: opts.config.iterations.warmup,
     measuredIterations: opts.config.iterations.measured,
     alternating: opts.config.alternating,
-    ...(opts.config.workerCacheGapMs ? { workerCacheGapMs: opts.config.workerCacheGapMs } : {}),
+    workerCacheGapMs: opts.config.workerCacheGapMs ?? 0,
     baseline: { url: opts.baseline.url, label: opts.baseline.label, ...(opts.baseline.commit ? { commit: opts.baseline.commit } : {}) },
     optimized: { url: opts.optimized.url, label: opts.optimized.label, ...(opts.optimized.commit ? { commit: opts.optimized.commit } : {}) },
     scenarios: opts.scenarios,

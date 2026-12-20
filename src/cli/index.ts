@@ -16,7 +16,8 @@ import { ensureDir, readJson } from '../utils/fs.js';
 import { nowIso } from '../utils/time.js';
 import type { ScenarioName, ComparisonResult } from '../types/index.js';
 
-const program = new Command();
+export function buildProgram(): Command {
+  const program = new Command();
 program
   .name('perf-benchmark')
   .description('Local-first performance benchmarking and reporting for web app deployments')
@@ -72,13 +73,17 @@ program
   .option('--warmup <n>', 'Warm-up iterations (overrides config)', parseIntArg)
   .option('--mode <mode>', 'cold or warm')
   .option('--network <profile>', 'unthrottled, fast-3g, or custom')
+  .option('--worker-cache-gap <ms>', 'Wait at least this gap between iterations of the same env+scenario (ms)', parseIntArg)
+  .option('--verbose', 'Print raw Server-Timing headers and preflight details')
   .option('--no-alternating', 'Disable alternating A/B order')
   .action(async (opts) => {
+    if (opts.verbose) process.env.BENCHMARK_VERBOSE = '1';
     const env = loadEnv();
     const { config, path: configPath } = await loadBenchmarkConfig(opts.config ?? env.configPath);
     if (opts.scenario) config.scenarioFilter = [normalizeScenarioName(opts.scenario)];
     if (opts.iterations !== undefined) config.iterations.measured = opts.iterations;
     if (opts.warmup !== undefined) config.iterations.warmup = opts.warmup;
+    if (opts.workerCacheGap !== undefined) config.workerCacheGapMs = opts.workerCacheGap;
     if (opts.mode) {
       if (opts.mode !== 'cold' && opts.mode !== 'warm') throw new Error('--mode must be cold or warm');
       config.runMode = opts.mode;
@@ -131,7 +136,9 @@ program
   .command('preflight')
   .description('Run preflight checks (selectors/auth/conversations/worker base) without measured iterations')
   .option('--config <path>', 'Config file path (json/ts/js)')
+  .option('--verbose', 'Print raw Server-Timing headers and preflight details')
   .action(async (opts) => {
+    if (opts.verbose) process.env.BENCHMARK_VERBOSE = '1';
     const env = loadEnv();
     const { config } = await loadBenchmarkConfig(opts.config ?? env.configPath);
     const targets = [
@@ -240,7 +247,12 @@ async function findLatestRunId(): Promise<string | null> {
   }
 }
 
-program.parseAsync(process.argv).catch((err) => {
-  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
-});
+  return program;
+}
+
+if (process.argv[1] && (process.argv[1].endsWith('cli/index.ts') || process.argv[1].endsWith('perf-benchmark'))) {
+  buildProgram().parseAsync(process.argv).catch((err) => {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
+}

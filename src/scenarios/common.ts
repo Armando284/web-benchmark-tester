@@ -154,7 +154,7 @@ export async function collectReplyCountAndQuiesce(opts: {
     notes.push(`Reply-count Server-Timing entries: ${rst.entryNames.join(', ') || '(none parsed)'}.`);
     const g = globalThis as any;
     g.__benchServerTimingLogs = g.__benchServerTimingLogs ?? { messages: 0, replyCounts: 0 };
-    const verbose = process.env.BENCHMARK_VERBOSE === '1' || process.argv.includes('--verbose');
+    const verbose = process.env.BENCHMARK_VERBOSE === '1';
     if (verbose) {
       if (g.__benchServerTimingLogs.messages < 3 && msgServerTimingHeaders.length > 0) {
         for (const h of msgServerTimingHeaders.slice(0, 3 - g.__benchServerTimingLogs.messages)) {
