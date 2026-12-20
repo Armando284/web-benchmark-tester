@@ -285,3 +285,23 @@ export function describeSelectorStrategy(selectors: SelectorConfig): string[] {
     `Scroll container: ${selectors.scrollContainer}`,
   ];
 }
+
+/**
+ * Arms the in-page perceived-performance probe just before a click.
+ * Call armPerceivedProbe() then clickResolvedConversation(), then readPerceivedProbe()
+ * after the stability wait and at least 3s from the click.
+ */
+export async function armPerceivedProbe(page: Page, expectedHeader?: string): Promise<void> {
+  await page.evaluate((eh: string | undefined) => {
+    const bm = (window as any).__bm;
+    if (bm && typeof bm.arm === 'function') bm.arm({ expectedHeader: eh });
+  }, expectedHeader);
+}
+
+export async function readPerceivedProbe(page: Page): Promise<any> {
+  return page.evaluate(() => {
+    const bm = (window as any).__bm;
+    if (bm && typeof bm.read === 'function') return bm.read();
+    return null;
+  });
+}

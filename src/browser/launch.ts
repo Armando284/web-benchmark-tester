@@ -1,5 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page, type CDPSession } from 'playwright';
 import { PERF_OBSERVER_INIT_SCRIPT } from '../collectors/web-vitals.js';
+import { PERCEIVED_PROBE_INIT_SCRIPT } from '../collectors/probe.js';
 import type { BenchmarkConfig } from '../types/index.js';
 
 export interface LaunchedContext {
@@ -53,6 +54,8 @@ export async function launchContext(opts: {
   });
 
   await context.addInitScript({ content: PERF_OBSERVER_INIT_SCRIPT });
+  await context.addInitScript({ content: PERCEIVED_PROBE_INIT_SCRIPT });
+  await context.addInitScript((sel) => { (window as any).__bmSelectors = sel; }, opts.config.selectors as any);
 
   if (opts.config.networkThrottling !== 'unthrottled') {
     // CDP network throttling is applied per page after creation
