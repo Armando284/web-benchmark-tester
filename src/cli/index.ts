@@ -11,6 +11,7 @@ import { compareScenario } from '../analysis/comparison.js';
 import { generateInsights } from '../analysis/insights.js';
 import { buildExecutiveSummary, determineOverallAssessment } from '../reporting/executive-summary.js';
 import { runMetadataSchema, environmentRunResultSchema, comparisonResultSchema } from '../config/schema.js';
+import { runPreflight, formatPreflightResult } from '../browser/preflight.js';
 import { ensureDir, readJson } from '../utils/fs.js';
 import { nowIso } from '../utils/time.js';
 import type { ScenarioName, ComparisonResult } from '../types/index.js';
@@ -124,6 +125,22 @@ program
     await import('node:fs/promises').then(fs => fs.writeFile(outPath, html, 'utf8'));
     await import('node:fs/promises').then(fs => fs.writeFile(path.join(outDir, 'latest.html'), html, 'utf8'));
     console.log(`Report generated: ${outPath}`);
+  });
+
+program
+  .command('preflight')
+  .description('Run preflight checks (selectors/auth/conversations/worker base) without measured iterations')
+  .option('--config <path>', 'Config file path (json/ts/js)')
+  .action(async (opts) => {
+    const env = loadEnv();
+    const { config } = await loadBenchmarkConfig(opts.config ?? env.configPath);
+    const targets = [
+      { name: 'baseline' as const, url: env.baselineUrl, label: env.baselineLabel, ...(env.baselineCommit ? { commit: env.baselineCommit } : {}) },
+      { name: 'optimized' as const, url: env.optimizedUrl, label: env.optimizedLabel, ...(env.optimizedCommit ? { commit: env.optimizedCommit } : {}) },
+    ];
+    const result = await runPreflight(config, targets);
+    console.log(formatPreflightResult(result));
+    if (!result.ok) process.exitCode = 1;
   });
 
 program

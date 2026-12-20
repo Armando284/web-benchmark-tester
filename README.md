@@ -33,6 +33,17 @@ cp benchmark.config.example.json benchmark.config.json
 
 Edit `.env` with your deployment URLs and `benchmark.config.json` with selectors for the target app.
 
+For Klack, use the exact published baseline version (not the unversioned promoted URL) when measuring a specific card:
+
+```env
+BASELINE_URL=https://agi-dev.kaiban.io/apps/klack/0.29.177/
+OPTIMIZED_URL=https://agi-dev.kaiban.io/apps/klack/0.29.178/
+BASELINE_LABEL=0.29.177
+OPTIMIZED_LABEL=0.29.178
+```
+
+If you point baseline to `https://agi-dev.kaiban.io/apps/klack/`, you are measuring the currently promoted/live version, which may be much older/newer than the optimized version and can invalidate selector assumptions and results.
+
 ## Configure selectors
 The tool uses configurable CSS selectors (see `benchmark.config.example.json`). You must point them at the real app DOM:
 - `loginIndicator`: element visible only when logged in.
@@ -52,9 +63,16 @@ pnpm auth:optimized
 This saves storage state to `playwright/.auth/baseline.json` and `playwright/.auth/optimized.json`.
 **Treat these files as credentials.** They are gitignored.
 
+If you change `BASELINE_URL` / `OPTIMIZED_URL` (for example switching from promoted `/apps/klack/` to a versioned `/apps/klack/<version>/`), re-run the corresponding `auth:*` command so the saved storage state matches that deployment origin/path.
+
 Validate auth/config:
 ```bash
 pnpm validate
+```
+
+Run Klack preflight (recommended before a long benchmark):
+```bash
+pnpm preflight -- --config benchmark.config.json
 ```
 
 ## Run benchmarks
@@ -72,7 +90,10 @@ pnpm benchmark --warmup 2
 pnpm benchmark --mode cold
 pnpm benchmark --network fast-3g
 pnpm benchmark --config ./benchmark.config.json
+pnpm benchmark -- --config ./benchmark.config.json --verbose
 ```
+
+`--verbose` (or `BENCHMARK_VERBOSE=1`) prints raw Server-Timing header names for the first `/api/messages` and `/reply-counts` responses observed, so you can confirm platform-call naming.
 
 Available scenarios:
 - `initial-load`

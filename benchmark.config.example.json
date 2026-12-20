@@ -48,7 +48,7 @@
     },
     "largeConversation": {
       "conversationIndex": 2,
-      "conversationName": "",
+      "conversationName": "platform",
       "scrollSteps": 10,
       "scrollDistancePx": 600
     },
@@ -61,8 +61,9 @@
     "returnToConversation": {
       "firstIndex": 0,
       "secondIndex": 1,
-      "firstName": "",
-      "secondName": ""
+      "firstName": "deployments",
+      "secondName": "kaia",
+      "returnDelayMs": 0
     }
   },
   "scrollSettleMs": 1600

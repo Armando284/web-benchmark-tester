@@ -22,7 +22,8 @@
     "composer": ".klack-composer[contenteditable='true']",
     "sendButton": "button[aria-label='Send']",
     "messageSkeleton": "div.scrollbar-thin.overflow-y-auto:not([data-testid='sidebar-scroll']) .animate-pulse",
-    "historyTotal": "[data-testid='conversation-total']"
+    "historyTotal": "[data-testid='conversation-total']",
+    "conversationHeader": "header h1"
   },
   "scenarios": {
     "openConversation": {
@@ -38,7 +39,8 @@
     "largeConversation": {
       "conversationIndex": 2,
       "conversationName": "platform",
-      "scrollSteps": 10
+      "scrollSteps": 10,
+      "scrollDistancePx": 600
     },
     "scrollResponsiveness": {
       "conversationIndex": 2,
@@ -50,7 +52,18 @@
       "firstIndex": 0,
       "secondIndex": 1,
       "firstName": "deployments",
-      "secondName": "kaia"
+      "secondName": "kaia",
+      "returnDelayMs": 0
     }
-  }
+  },
+  "networkIgnoreUrlPatterns": [
+    "/api/presence",
+    "/api/events/",
+    "/api/activity/unread"
+  ],
+  "metadataNotes": [
+    "Cold browser context does not imply cold server-side caches/KV/worker state.",
+    "Usar usuarios QA distintos por entorno para evitar sesgo de read-state/KV.",
+    "Abrir conversaci\u00f3n puede ejecutar POST /api/channels/:id/read."
+  ]
 }

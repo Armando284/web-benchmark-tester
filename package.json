@@ -14,7 +14,8 @@
     "benchmark": "tsx src/cli/index.ts benchmark",
     "report": "tsx src/cli/index.ts report",
     "compare": "tsx src/cli/index.ts compare",
-    "validate": "tsx src/cli/index.ts validate"
+    "validate": "tsx src/cli/index.ts validate",
+    "preflight": "tsx src/cli/index.ts preflight"
   },
   "engines": {
     "node": ">=20"
