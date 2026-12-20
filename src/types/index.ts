@@ -7,7 +7,8 @@ export type ScenarioName =
   | 'switch-conversations'
   | 'large-conversation'
   | 'scroll-responsiveness'
-  | 'return-to-conversation';
+  | 'return-to-conversation'
+  | 'warm-reload';
 
 export interface Viewport { width: number; height: number; }
 export interface IterationsConfig { warmup: number; measured: number; }
@@ -16,6 +17,7 @@ export interface SelectorConfig {
   loginIndicator: string;
   conversationList: string;
   conversationItem: string;
+  conversationItemCandidates?: string[];
   messageContainer: string;
   message: string;
   loadingIndicator: string;
@@ -43,6 +45,8 @@ export interface BenchmarkConfig {
   customThrottling?: { downloadKbps: number; uploadKbps: number; latencyMs: number };
   alternating: boolean;
   workerCacheGapMs: number;
+  cpuThrottlingRate: number;
+  profile?: string;
   timeoutMs: number;
   selectors: SelectorConfig;
   scenarios: ScenarioConfig;
@@ -148,7 +152,7 @@ export interface Insight {
 
 export interface PreflightProblem {
   environment: EnvironmentName;
-  kind: 'auth' | 'login' | 'conversation' | 'historyTotal' | 'conversationHeader' | 'scrollContainer' | 'workerBase';
+  kind: 'auth' | 'login' | 'conversation' | 'historyTotal' | 'conversationHeader' | 'scrollContainer' | 'workerBase' | 'conversationItem' | 'url' | 'fingerprint' | 'dataFingerprint';
   message: string;
   warning?: boolean;
 }
@@ -157,6 +161,10 @@ export interface PreflightResult {
   ok: boolean;
   problems: PreflightProblem[];
   observedWorkerBase: { baseline?: string; optimized?: string };
+  buildFingerprint?: { baseline?: { start?: { js: string[]; css: string[] } }; optimized?: { start?: { js: string[]; css: string[] } } };
+  capabilities?: { baseline?: { historyTotal?: boolean; channelRowAttr?: boolean }; optimized?: { historyTotal?: boolean; channelRowAttr?: boolean } };
+  resolvedSelectors?: { baseline?: { conversationItem?: string }; optimized?: { conversationItem?: string } };
+  dataFingerprint?: { baseline?: Record<string, string | null>; optimized?: Record<string, string | null> };
 }
 
 export interface RunTarget {
@@ -181,6 +189,8 @@ export interface RunMetadata {
   measuredIterations: number;
   alternating: boolean;
   workerCacheGapMs?: number;
+  cpuThrottlingRate?: number;
+  profile?: string;
   baseline: { url: string; label: string; commit?: string };
   optimized: { url: string; label: string; commit?: string };
   scenarios: ScenarioName[];
@@ -189,6 +199,11 @@ export interface RunMetadata {
   serverStateCaveats?: string[];
   authUsers?: { baseline?: string; optimized?: string };
   observedWorkerBase?: { baseline?: string; optimized?: string };
+  buildFingerprint?: { baseline?: { start?: { js: string[]; css: string[] }; end?: { js: string[]; css: string[] } }; optimized?: { start?: { js: string[]; css: string[] }; end?: { js: string[]; css: string[] } } };
+  valid?: boolean;
+  capabilities?: { baseline?: { historyTotal?: boolean; channelRowAttr?: boolean }; optimized?: { historyTotal?: boolean; channelRowAttr?: boolean } };
+  resolvedSelectors?: { baseline?: { conversationItem?: string }; optimized?: { conversationItem?: string } };
+  dataFingerprint?: { baseline?: Record<string, string | null>; optimized?: Record<string, string | null> };
 }
 
 export interface EnvironmentRunResult {

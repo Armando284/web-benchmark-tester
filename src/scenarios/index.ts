@@ -1,6 +1,7 @@
 import type { ScenarioName, BenchmarkConfig, ScenarioIterationResult } from '../types/index.js';
 import type { ScenarioContext } from './common.js';
 import { runInitialLoad } from './initialLoad.js';
+import { runWarmReload } from './initialLoad.js';
 import { runOpenConversation } from './openConversation.js';
 import { runSwitchConversations } from './switchConversations.js';
 import { runLargeConversation } from './largeConversation.js';
@@ -47,6 +48,8 @@ export async function runScenario(
     case 'return-to-conversation':
       await ensureAtUrl(ctx, config, url);
       return runReturnToConversation(ctx, config);
+    case 'warm-reload':
+      return runWarmReload(ctx, config, url);
     default: {
       const _exhaustive: never = scenario;
       throw new Error(`Unknown scenario: ${_exhaustive}`);

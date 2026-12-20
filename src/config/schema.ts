@@ -7,12 +7,14 @@ export const scenarioNameSchema = z.enum([
   'large-conversation',
   'scroll-responsiveness',
   'return-to-conversation',
+  'warm-reload',
 ]);
 
 export const selectorConfigSchema = z.object({
   loginIndicator: z.string().min(1),
   conversationList: z.string().min(1),
   conversationItem: z.string().min(1),
+  conversationItemCandidates: z.array(z.string().min(1)).optional(),
   messageContainer: z.string().min(1),
   message: z.string().min(1),
   // Optional: some apps have no reliable loading indicator on conversation open.
@@ -44,6 +46,8 @@ export const benchmarkConfigSchema = z.object({
   }).optional(),
   alternating: z.boolean().default(true),
   workerCacheGapMs: z.number().int().min(0).default(0),
+  cpuThrottlingRate: z.number().min(1).default(1),
+  profile: z.string().optional(),
   timeoutMs: z.number().int().positive().default(60000),
   selectors: selectorConfigSchema.default({
     loginIndicator: "[data-testid='app-shell']",
@@ -133,6 +137,8 @@ export const runMetadataSchema = z.object({
   measuredIterations: z.number().int().min(1),
   alternating: z.boolean(),
   workerCacheGapMs: z.number().int().min(0).optional(),
+  cpuThrottlingRate: z.number().min(1).optional(),
+  profile: z.string().optional(),
   baseline: z.object({ url: z.string(), label: z.string(), commit: z.string().optional() }),
   optimized: z.object({ url: z.string(), label: z.string(), commit: z.string().optional() }),
   scenarios: z.array(scenarioNameSchema),
@@ -141,6 +147,11 @@ export const runMetadataSchema = z.object({
   serverStateCaveats: z.array(z.string()).optional(),
   authUsers: z.object({ baseline: z.string().optional(), optimized: z.string().optional() }).optional(),
   observedWorkerBase: z.object({ baseline: z.string().optional(), optimized: z.string().optional() }).optional(),
+  buildFingerprint: z.object({ baseline: z.object({ start: z.object({ js: z.array(z.string()), css: z.array(z.string()) }).optional(), end: z.object({ js: z.array(z.string()), css: z.array(z.string()) }).optional() }).optional(), optimized: z.object({ start: z.object({ js: z.array(z.string()), css: z.array(z.string()) }).optional(), end: z.object({ js: z.array(z.string()), css: z.array(z.string()) }).optional() }).optional() }).optional(),
+  valid: z.boolean().optional(),
+  capabilities: z.object({ baseline: z.object({ historyTotal: z.boolean().optional(), channelRowAttr: z.boolean().optional() }).optional(), optimized: z.object({ historyTotal: z.boolean().optional(), channelRowAttr: z.boolean().optional() }).optional() }).optional(),
+  resolvedSelectors: z.object({ baseline: z.object({ conversationItem: z.string().optional() }).optional(), optimized: z.object({ conversationItem: z.string().optional() }).optional() }).optional(),
+  dataFingerprint: z.object({ baseline: z.record(z.string().nullable()).optional(), optimized: z.record(z.string().nullable()).optional() }).optional(),
 });
 
 export const environmentRunResultSchema = z.object({

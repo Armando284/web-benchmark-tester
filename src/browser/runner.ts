@@ -12,7 +12,7 @@ import { generateInsights } from '../analysis/insights.js';
 import { buildExecutiveSummary, determineOverallAssessment } from '../reporting/executive-summary.js';
 import { renderHtmlReport } from '../reporting/html/render.js';
 import { comparisonResultSchema, environmentRunResultSchema, runMetadataSchema } from '../config/schema.js';
-import { runPreflight, formatPreflightResult } from './preflight.js';
+import { runPreflight, formatPreflightResult, fetchBuildFingerprint, buildFingerprintsEqual } from './preflight.js';
 import type { BenchmarkConfig, ComparisonResult, EnvironmentName, EnvironmentRunResult, RunMetadata, RunTarget, ScenarioIterationResult, ScenarioName } from '../types/index.js';
 import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
@@ -38,7 +38,9 @@ export function buildRunMetadata(opts: {
   optimized: RunTarget;
   scenarios: ScenarioName[];
   configPath?: string;
-  preflight: { observedWorkerBase: { baseline?: string; optimized?: string } };
+  preflight: { observedWorkerBase: { baseline?: string; optimized?: string }; buildFingerprint?: any; capabilities?: any; resolvedSelectors?: any; dataFingerprint?: any };
+  buildFingerprintEnd?: { baseline?: { js: string[]; css: string[] }; optimized?: { js: string[]; css: string[] } };
+  valid?: boolean;
 }): RunMetadata {
   const serverStateCaveats = [
     'Las iteraciones comparten el estado de servidor del mismo usuario (auth/storageState compartido por entorno).',
@@ -76,6 +78,25 @@ export function buildRunMetadata(opts: {
     serverStateCaveats,
     ...(Object.keys(authUsers).length ? { authUsers } : {}),
     ...(Object.keys(opts.preflight.observedWorkerBase).length ? { observedWorkerBase: opts.preflight.observedWorkerBase } : {}),
+    ...(() => {
+      const bStart = opts.preflight.buildFingerprint?.baseline?.start;
+      const bEnd = opts.buildFingerprintEnd?.baseline;
+      const oStart = opts.preflight.buildFingerprint?.optimized?.start;
+      const oEnd = opts.buildFingerprintEnd?.optimized;
+      if (!bStart && !bEnd && !oStart && !oEnd) return {};
+      return {
+        buildFingerprint: {
+          ...((bStart || bEnd) ? { baseline: { ...(bStart ? { start: bStart } : {}), ...(bEnd ? { end: bEnd } : {}) } } : {}),
+          ...((oStart || oEnd) ? { optimized: { ...(oStart ? { start: oStart } : {}), ...(oEnd ? { end: oEnd } : {}) } } : {}),
+        },
+      };
+    })(),
+    ...(opts.preflight.capabilities ? { capabilities: opts.preflight.capabilities } : {}),
+    ...(opts.preflight.resolvedSelectors ? { resolvedSelectors: opts.preflight.resolvedSelectors } : {}),
+    ...(opts.preflight.dataFingerprint ? { dataFingerprint: opts.preflight.dataFingerprint } : {}),
+    ...(opts.valid === false ? { valid: false } : {}),
+    ...(opts.config.cpuThrottlingRate > 1 ? { cpuThrottlingRate: opts.config.cpuThrottlingRate } : {}),
+    ...(opts.config.profile ? { profile: opts.config.profile } : {}),
   };
   return metadata;
 }
@@ -175,6 +196,23 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   }
 
   const finishedAt = nowIso();
+  // Build fingerprint end check
+  const buildFingerprintEnd: { baseline?: { js: string[]; css: string[] }; optimized?: { js: string[]; css: string[] } } = {};
+  let valid = true;
+  for (const env of [baseline, optimized]) {
+    try {
+      const end = await fetchBuildFingerprint(env.url);
+      (buildFingerprintEnd as any)[env.name] = end;
+      const start = (preflight as any).buildFingerprint?.[env.name]?.start;
+      if (start && !buildFingerprintsEqual(start, end)) {
+        valid = false;
+        console.warn(`WARNING: build fingerprint changed during run for ${env.name}. Results are invalid.`);
+      }
+    } catch (err) {
+      console.warn(`WARNING: could not fetch end build fingerprint for ${env.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   const metadata = buildRunMetadata({
     runId,
     startedAt,
@@ -188,6 +226,8 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
     scenarios,
     ...(options.configPath ? { configPath: options.configPath } : {}),
     preflight,
+    buildFingerprintEnd,
+    valid,
   });
 
   // Comparison
@@ -231,6 +271,10 @@ export async function runBenchmark(options: BenchmarkRunOptions): Promise<{ runI
   console.log(`\nResults saved to: ${runDir}`);
   console.log(`Report: ${reportPath}`);
   console.log(`Latest report: ${latestPath}`);
+  if (!valid) {
+    console.error('RUN INVALID: build fingerprint changed during the run. Results are not comparable.');
+    (process as any).exitCode = 2;
+  }
 
   return { runId, runDir, metadata, comparison };
   } finally {

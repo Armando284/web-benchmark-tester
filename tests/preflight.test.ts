@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { runPreflight } from '../src/browser/preflight.js';
+import { runPreflight, workerBaseFromUrls, classifyAppUrl, buildFingerprintsEqual } from '../src/browser/preflight.js';
 import { loadBenchmarkConfig } from '../src/config/load.js';
 
 const baseConfig: any = {
@@ -100,24 +100,30 @@ function fakePage(opts: { hasItems?: boolean; hasHistory?: boolean; hasHeader?: 
 }
 
 describe('runPreflight', () => {
-  it('reports missing historyTotal when selector configured but not found', async () => {
-    const page = fakePage({ hasItems: true, hasHistory: false, hasHeader: true, hasScroll: true, apiUrl: 'https://workers-dev.kaiban.io/agi/klack/v/0.29.178/api/channels' });
+  const mockFp = { js: ['assets/index-A.js'], css: ['assets/index-A.css'] };
+
+  it('reports missing historyTotal when selector configured but not found (capability=false, no error)', async () => {
+    const page = fakePage({ hasItems: true, hasHistory: false, hasHeader: true, hasScroll: true, apiUrl: 'https://workers-dev.kaiban.io/agi/klack/v/0.29.177/api/channels' });
     const res = await runPreflight(baseConfig, [{ name: 'baseline', url: 'https://x/apps/klack/0.29.177/', label: 'b' } as any], {
       hasAuthState: async () => true,
       launchBrowser: async () => ({ close: async () => {} }) as any,
       createContext: async () => ({ page, close: async () => {} }),
+      fetchBuildFingerprint: async () => mockFp,
     });
-    expect(res.problems.some(p => p.kind === 'historyTotal' && /historyTotal selector not found/.test(p.message))).toBe(true);
+    // historyTotal missing is a capability flag, not an error
+    expect(res.capabilities?.baseline?.historyTotal).toBe(false);
+    expect(res.problems.some(p => p.kind === 'historyTotal' && !p.warning)).toBe(false);
   });
 
   it('validates configured conversations when scenarioFilter is undefined', async () => {
     const { config } = await loadBenchmarkConfig('benchmark.config.json');
     (config as any).scenarioFilter = undefined;
-    const page = fakePage({ hasItems: true, hasHistory: true, hasHeader: true, hasScroll: true, apiUrl: 'https://workers-dev.kaiban.io/agi/klack/v/0.29.178/api/channels' });
+    const page = fakePage({ hasItems: true, hasHistory: true, hasHeader: true, hasScroll: true, apiUrl: 'https://workers-dev.kaiban.io/agi/klack/v/0.29.177/api/channels' });
     const res = await runPreflight(config as any, [{ name: 'baseline', url: 'https://x/apps/klack/0.29.177/', label: 'b' } as any], {
       hasAuthState: async () => true,
       launchBrowser: async () => ({ close: async () => {} }) as any,
       createContext: async () => ({ page, close: async () => {} }),
+      fetchBuildFingerprint: async () => mockFp,
     });
     // should attempt the named conversations from config (deployments, kaia, platform)
     const clicks = page.clicks.join(',');
@@ -138,5 +144,41 @@ describe('runPreflight', () => {
       createContext: async () => ({ page, close: async () => {} }),
     });
     expect(res.problems.some(p => p.kind === 'conversation' && p.message.includes('"platform"'))).toBe(true);
+  });
+});
+
+
+describe('workerBaseFromUrls', () => {
+  it('extracts worker base and ignores platform /api/v2', () => {
+    expect(workerBaseFromUrls(['https://workers-dev.kaiban.io/agi/klack/v/0.29.178/api/me'])).toBe('https://workers-dev.kaiban.io/agi/klack/v/0.29.178');
+    expect(workerBaseFromUrls(['https://workers-dev.kaiban.io/agi/klack/api/messages?x=1'])).toBe('https://workers-dev.kaiban.io/agi/klack');
+    expect(workerBaseFromUrls(['https://agi-dev.kaiban.io/api/v2/products/klack'])).toBeNull();
+  });
+  it('prefers most frequent worker base and ignores platform mix', () => {
+    const urls = [
+      'https://agi-dev.kaiban.io/api/v2/products/klack',
+      'https://workers-dev.kaiban.io/agi/klack/v/0.29.178/api/me',
+      'https://workers-dev.kaiban.io/agi/klack/v/0.29.178/api/messages',
+      'https://workers-dev.kaiban.io/agi/klack/api/channels',
+    ];
+    expect(workerBaseFromUrls(urls)).toBe('https://workers-dev.kaiban.io/agi/klack/v/0.29.178');
+  });
+});
+
+describe('classifyAppUrl', () => {
+  it('classifies versioned and unversioned klack URLs', () => {
+    expect(classifyAppUrl('https://agi-dev.kaiban.io/apps/klack/')).toEqual({ kind: 'unversioned' });
+    expect(classifyAppUrl('https://agi-dev.kaiban.io/apps/klack')).toEqual({ kind: 'unversioned' });
+    expect(classifyAppUrl('https://agi-dev.kaiban.io/apps/klack/0.29.178/')).toEqual({ kind: 'versioned', version: '0.29.178' });
+  });
+});
+
+describe('build fingerprint comparison', () => {
+  it('detects equal and different fingerprints', () => {
+    const a = { js: ['assets/index-A.js'], css: ['assets/index-A.css'] };
+    const b = { js: ['assets/index-A.js'], css: ['assets/index-A.css'] };
+    const c = { js: ['assets/index-B.js'], css: ['assets/index-A.css'] };
+    expect(buildFingerprintsEqual(a,b)).toBe(true);
+    expect(buildFingerprintsEqual(a,c)).toBe(false);
   });
 });
