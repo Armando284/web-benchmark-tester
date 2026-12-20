@@ -10,9 +10,11 @@ export async function runInitialLoad(ctx: ScenarioContext, config: BenchmarkConf
   const notes: string[] = [];
   try {
     ctx.network.reset();
+    const tNavStart = Date.now();
     await ctx.page.goto(url, { waitUntil: 'load', timeout: config.timeoutMs });
     // ensure app is actually visible (login state should already be present)
     await waitForLogin(ctx.page, config.selectors, config.timeoutMs);
+    const tLoginVisible = Date.now();
 
     const navMetrics = await collectNavigationMetrics(ctx.page);
     const longTasks = await collectLongTasks(ctx.page, 'load');
@@ -20,6 +22,7 @@ export async function runInitialLoad(ctx: ScenarioContext, config: BenchmarkConf
     const net = ctx.network.snapshot();
 
     result.metrics.push(...navMetrics);
+    result.metrics.push(metric('timeToLoginIndicatorMs', tLoginVisible - tNavStart, 'ms', 'Date.now delta from navigation start to login indicator + first conversation item visible', 'high', 'SPA readiness proxy: login indicator and first conversation item visible.'));
     // Add network-derived metrics for convenience
     result.metrics.push(metric('totalRequests', net.totalRequests, 'count', 'CDP Network events during initial load', 'high'));
     result.metrics.push(metric('failedRequests', net.failedRequests, 'count', 'CDP Network.loadingFailed during initial load', 'high'));
@@ -30,7 +33,7 @@ export async function runInitialLoad(ctx: ScenarioContext, config: BenchmarkConf
     result.metrics.push(...memory);
 
     result.network = net;
-    notes.push('Initial load measured with waitUntil="load" then login indicator visibility.');
+    notes.push('Initial load measured with waitUntil="load" then login indicator + conversation item visibility.');
     notes.push('LCP is captured from PerformanceObserver buffered entries; it may be null for some SPA navigations.');
     result.notes = notes;
     result.success = true;

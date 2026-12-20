@@ -32,13 +32,14 @@ const INFORMATIONAL = new Set<string>([
 ]);
 
 export function betterDirectionForMetric(metricName: string): 'lower' | 'higher' | 'equal' | 'informational' {
-  if (LOWER_IS_BETTER.has(metricName)) return 'lower';
-  if (HIGHER_IS_BETTER.has(metricName)) return 'higher';
-  if (EQUAL_IS_BETTER.has(metricName)) return 'equal';
-  if (INFORMATIONAL.has(metricName)) return 'informational';
+  const base = metricName.includes('.') ? (metricName.split('.').pop() || metricName) : metricName;
+  if (LOWER_IS_BETTER.has(metricName) || LOWER_IS_BETTER.has(base)) return 'lower';
+  if (HIGHER_IS_BETTER.has(metricName) || HIGHER_IS_BETTER.has(base)) return 'higher';
+  if (EQUAL_IS_BETTER.has(metricName) || EQUAL_IS_BETTER.has(base)) return 'equal';
+  if (INFORMATIONAL.has(metricName) || INFORMATIONAL.has(base)) return 'informational';
   // Fallback: explicit unknowns are inconclusive-friendly; prefer lower for durations/sizes/counts of bad things.
-  if (/duration|time|latency|byte|heap|dom|task|fail|error|request|ttfb|paint|cls|quiesce/i.test(metricName)) return 'lower';
-  if (/fps|benefit/i.test(metricName)) return 'higher';
+  if (/duration|time|latency|byte|heap|dom|task|fail|error|request|ttfb|paint|cls|quiesce/i.test(base)) return 'lower';
+  if (/fps|benefit/i.test(base)) return 'higher';
   return 'lower';
 }
 

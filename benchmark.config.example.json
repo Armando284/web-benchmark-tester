@@ -1,13 +1,26 @@
 {
-  "viewport": { "width": 1366, "height": 768 },
-  "iterations": { "warmup": 5, "measured": 20 },
+  "viewport": {
+    "width": 1366,
+    "height": 768
+  },
+  "iterations": {
+    "warmup": 5,
+    "measured": 20
+  },
   "runMode": "cold",
   "networkThrottling": "unthrottled",
   "alternating": true,
   "timeoutMs": 60000,
   "networkQuiesceMs": 1500,
-  "networkIgnoreUrlPatterns": ["/presence", "/heartbeat", "/sse", "eventsource"],
-  "metadataNotes": [],
+  "networkIgnoreUrlPatterns": [
+    "/api/presence",
+    "/api/events/",
+    "/api/activity/unread"
+  ],
+  "metadataNotes": [
+    "Usar usuarios QA distintos por entorno para evitar sesgo de read-state/KV (si aplica).",
+    "Cold navegador != cold KV/worker; warmups estabilizan estado."
+  ],
   "selectors": {
     "loginIndicator": "[data-testid='app-shell']",
     "conversationList": "[data-testid='conversation-list']",
@@ -20,13 +33,37 @@
     "sendButton": "[data-testid='send-button']",
     "messageSkeleton": "",
     "historyTotal": "",
-    "conversationHeader": ""
+    "conversationHeader": "header h1"
   },
   "scenarios": {
-    "openConversation": { "conversationIndex": 0, "conversationName": "" },
-    "switchConversations": { "firstIndex": 0, "secondIndex": 1, "firstName": "", "secondName": "" },
-    "largeConversation": { "conversationIndex": 2, "conversationName": "", "scrollSteps": 10 },
-    "scrollResponsiveness": { "conversationIndex": 2, "conversationName": "", "scrollSteps": 20, "scrollDistancePx": 800 },
-    "returnToConversation": { "firstIndex": 0, "secondIndex": 1, "firstName": "", "secondName": "" }
-  }
+    "openConversation": {
+      "conversationIndex": 0,
+      "conversationName": ""
+    },
+    "switchConversations": {
+      "firstIndex": 0,
+      "secondIndex": 1,
+      "firstName": "",
+      "secondName": ""
+    },
+    "largeConversation": {
+      "conversationIndex": 2,
+      "conversationName": "",
+      "scrollSteps": 10,
+      "scrollDistancePx": 600
+    },
+    "scrollResponsiveness": {
+      "conversationIndex": 2,
+      "conversationName": "",
+      "scrollSteps": 20,
+      "scrollDistancePx": 800
+    },
+    "returnToConversation": {
+      "firstIndex": 0,
+      "secondIndex": 1,
+      "firstName": "",
+      "secondName": ""
+    }
+  },
+  "scrollSettleMs": 1600
 }
