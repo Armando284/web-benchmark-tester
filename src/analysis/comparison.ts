@@ -1,6 +1,6 @@
 import { bootstrapMedianDiffCI, listMetricNames, percentChange, summarizeMetric } from './statistics.js';
 import { round } from '../utils/math.js';
-import type { MetricComparison, ScenarioComparison, ScenarioIterationResult, ScenarioName, ScenarioSummaryStats } from '../types/index.js';
+import type { MetricComparison, ScenarioComparison, ScenarioIterationResult, ScenarioName, ScenarioRunQuality, ScenarioSummaryStats } from '../types/index.js';
 
 const LOWER_IS_BETTER = new Set<string>([
   'domContentLoadedMs','loadEventMs','ttfbMs','firstContentfulPaintMs','largestContentfulPaintMs',
@@ -15,20 +15,27 @@ const LOWER_IS_BETTER = new Set<string>([
   'scrollOperationDurationMs','avgFrameMs','maxFrameMs','longFrameCount','postScrollMainThreadProbeMs',
   'networkQuiesceMs',
   'replyCountRequests','replyCountFailedRequests','replyCountTransferBytes','replyCountDurationMs','replyCountServerTimingDurMs',
+  'messageRequests','messageFailedRequests','messageTransferBytes','messageDurationMs','messageServerTimingDurMs',
+  'messagePlatformCalls','messageReplyCountPlatformCalls','messageKvPlatformCalls','messagePlatformTimeMs',
+  'scrollMessageRequests','scrollMessageFailedRequests',
   'firstVisitTimeToFirstVisibleMessageMs','returnVisitTimeToFirstVisibleMessageMs','firstVisitTotalRequests','returnVisitTotalRequests','firstVisitTotalTransferBytes','returnVisitTotalTransferBytes',
   'cachedTimeToFirstVisibleMessageMs','cachedTimeToRenderingStableMs','cachedTotalRequests','cachedTotalTransferBytes',
 ]);
 const HIGHER_IS_BETTER = new Set<string>([
-  'fpsApprox','cacheBenefitMs','networkQuiesced',
+  'fpsApprox','cacheBenefitMs',
 ]);
 const EQUAL_IS_BETTER = new Set<string>([
-  'messagesRendered','historyTotalMessages','scrollFrameSampleCount','navigationTimingAvailable',
+  'historyTotalMessages',
+]);
+const INFORMATIONAL = new Set<string>([
+  'messagesRendered','scrollFrameSampleCount','navigationTimingAvailable','networkQuiesced','scrollMovedPx','scrollTopChanged',
 ]);
 
-export function betterDirectionForMetric(metricName: string): 'lower' | 'higher' | 'equal' {
+export function betterDirectionForMetric(metricName: string): 'lower' | 'higher' | 'equal' | 'informational' {
   if (LOWER_IS_BETTER.has(metricName)) return 'lower';
   if (HIGHER_IS_BETTER.has(metricName)) return 'higher';
   if (EQUAL_IS_BETTER.has(metricName)) return 'equal';
+  if (INFORMATIONAL.has(metricName)) return 'informational';
   // Fallback: explicit unknowns are inconclusive-friendly; prefer lower for durations/sizes/counts of bad things.
   if (/duration|time|latency|byte|heap|dom|task|fail|error|request|ttfb|paint|cls|quiesce/i.test(metricName)) return 'lower';
   if (/fps|benefit/i.test(metricName)) return 'higher';
@@ -50,7 +57,7 @@ function compareSummaries(
   metricName: string,
   baseline: ScenarioSummaryStats | null,
   optimized: ScenarioSummaryStats | null,
-  betterDirection: 'lower' | 'higher' | 'equal',
+  betterDirection: 'lower' | 'higher' | 'equal' | 'informational',
   baselineIterations: ScenarioIterationResult[],
   optimizedIterations: ScenarioIterationResult[],
 ): MetricComparison {
@@ -97,14 +104,17 @@ function compareSummaries(
 function classifyVerdict(
   baselineMedian: number,
   optimizedMedian: number,
-  betterDirection: 'lower' | 'higher' | 'equal',
+  betterDirection: 'lower' | 'higher' | 'equal' | 'informational',
   ci: { low: number; high: number } | null,
 ): MetricComparison['verdict'] {
   if (baselineMedian === optimizedMedian) return 'no-significant-change';
+  if (betterDirection === 'informational') {
+    return 'inconclusive';
+  }
   if (betterDirection === 'equal') {
-    const rel = Math.abs(optimizedMedian - baselineMedian) / Math.max(Math.abs(baselineMedian), 1e-9);
-    // For correctness-like metrics, any meaningful difference is suspicious.
-    return rel < 0.01 ? 'no-significant-change' : 'regression';
+    if (baselineMedian === optimizedMedian) return 'no-significant-change';
+    // For correctness-like metrics (e.g. history total), any difference is suspicious/data mismatch.
+    return 'inconclusive';
   }
   const improved = betterDirection === 'lower' ? optimizedMedian < baselineMedian : optimizedMedian > baselineMedian;
   // If we have CI for (optimized-baseline), check if it crosses 0
@@ -125,7 +135,7 @@ function classifyVerdict(
 function buildConfidenceNote(
   baseline: ScenarioSummaryStats,
   optimized: ScenarioSummaryStats,
-  betterDirection: 'lower' | 'higher' | 'equal',
+  betterDirection: 'lower' | 'higher' | 'equal' | 'informational',
   ci: { low: number; high: number; samples: number } | null,
 ): string {
   const parts: string[] = [];
@@ -142,8 +152,23 @@ function buildConfidenceNote(
   }
   if (baseline.limitation) parts.push(`Baseline limitation: ${baseline.limitation}`);
   if (optimized.limitation) parts.push(`Optimized limitation: ${optimized.limitation}`);
-  parts.push(`Better direction: ${betterDirection === 'equal' ? 'should be equal (difference may indicate functional/data mismatch)' : betterDirection}.`);
+  parts.push(`Better direction: ${betterDirection === 'equal' ? 'should be equal (difference may indicate data mismatch / different conversation state)' : betterDirection === 'informational' ? 'informational only (no performance verdict)' : betterDirection}.`);
   return parts.join(' ');
+}
+
+function quality(iterations: ScenarioIterationResult[]) {
+  const measured = iterations.filter(i => i.iteration > 0);
+  const total = measured.length;
+  const successful = measured.filter(i => i.success).length;
+  const failed = total - successful;
+  const failureRate = total === 0 ? 0 : (failed / total) * 100;
+  return { total, successful, failed, failureRate: round(failureRate, 4) };
+}
+
+export function computeScenarioQuality(baselineIterations: ScenarioIterationResult[], optimizedIterations: ScenarioIterationResult[]): ScenarioRunQuality {
+  const b = quality(baselineIterations);
+  const o = quality(optimizedIterations);
+  return { baseline: b, optimized: o, failureRateGapPctPoints: round(Math.abs(b.failureRate - o.failureRate), 4) };
 }
 
 export function compareScenario(
@@ -156,5 +181,15 @@ export function compareScenario(
     ...listMetricNames(optimizedIterations),
   ]);
   const metrics = [...names].sort().map((name) => compareMetric(name, baselineIterations, optimizedIterations));
-  return { scenario, metrics };
+  const baselineFirst = baselineIterations.find(i => i.iteration === 1);
+  const optimizedFirst = optimizedIterations.find(i => i.iteration === 1);
+  return {
+    scenario,
+    metrics,
+    quality: computeScenarioQuality(baselineIterations, optimizedIterations),
+    firstMeasuredIteration: {
+      ...(baselineFirst ? { baseline: baselineFirst } : {}),
+      ...(optimizedFirst ? { optimized: optimizedFirst } : {}),
+    },
+  };
 }

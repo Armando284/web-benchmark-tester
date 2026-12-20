@@ -13,6 +13,7 @@ interface ReqInfo {
   serverTiming?: string;
   mimeType?: string;
   wallTimeMs: number;
+  ignored?: boolean;
 }
 
 export interface RequestRecord {
@@ -24,6 +25,7 @@ export interface RequestRecord {
   transferBytes?: number;
   failed?: boolean;
   serverTiming?: string;
+  timestampMs: number;
 }
 
 export class NetworkCollector {
@@ -49,14 +51,16 @@ export class NetworkCollector {
     this.started = true;
     await cdp.send('Network.enable');
     cdp.on('Network.requestWillBeSent', (e: any) => {
+      const url = e.request?.url ?? '';
       this.requests.set(e.requestId, {
-        url: e.request?.url ?? '',
+        url,
         method: e.request?.method ?? 'GET',
         resourceType: e.type,
         startTime: e.timestamp,
         wallTimeMs: Date.now(),
+        ignored: this.shouldIgnore(url),
       });
-      this.markActivity(e.request?.url ?? '');
+      this.markActivity(url);
     });
     cdp.on('Network.responseReceived', (e: any) => {
       const r = this.requests.get(e.requestId);
@@ -70,6 +74,15 @@ export class NetworkCollector {
         if (typeof st === 'string') r.serverTiming = st;
       }
       this.markActivity(e.response?.url ?? this.requests.get(e.requestId)?.url ?? '');
+    });
+    cdp.on('Network.responseReceivedExtraInfo', (e: any) => {
+      const r = this.requests.get(e.requestId);
+      const headers = e.headers ?? {};
+      const st = headers['server-timing'] ?? headers['Server-Timing'] ?? headers['serverTiming'];
+      if (r && typeof st === 'string') {
+        // ExtraInfo carries actual network headers; prefer/merge when present.
+        r.serverTiming = r.serverTiming ? `${r.serverTiming}, ${st}` : st;
+      }
     });
     cdp.on('Network.loadingFinished', (e: any) => {
       const r = this.requests.get(e.requestId);
@@ -96,7 +109,7 @@ export class NetworkCollector {
   }
 
   snapshot(): NetworkSummary {
-    const requests = [...this.requests.values()];
+    const requests = [...this.requests.values()].filter(r => !r.ignored);
     const byType: Record<string, number> = {};
     let totalTransferBytes = 0;
     let jsTransferBytes = 0;
@@ -128,13 +141,18 @@ export class NetworkCollector {
   }
 
   recordsSince(sinceWallMs: number): RequestRecord[] {
-    return [...this.requests.values()].filter((r) => r.wallTimeMs >= sinceWallMs).map((r) => this.toRecord(r));
+    return [...this.requests.values()].filter((r) => r.wallTimeMs >= sinceWallMs && !r.ignored).map((r) => this.toRecord(r));
+  }
+
+  ignoredCountSince(sinceWallMs: number): number {
+    return [...this.requests.values()].filter((r) => r.wallTimeMs >= sinceWallMs && r.ignored).length;
   }
 
   private toRecord(r: ReqInfo): RequestRecord {
     return {
       url: r.url,
       method: r.method,
+      timestampMs: r.wallTimeMs,
       ...(r.resourceType ? { resourceType: r.resourceType } : {}),
       ...(r.status !== undefined ? { status: r.status } : {}),
       ...(r.startTime !== undefined && r.endTime !== undefined ? { durationMs: Math.max(0, (r.endTime - r.startTime) * 1000) } : {}),
@@ -192,17 +210,54 @@ export function summarizeEndpoint(records: RequestRecord[]): EndpointMetrics {
   return { count, failed, transferBytes, durationMs, serverTimingDurationsMs };
 }
 
-export function parseServerTimingDurations(header: string): number[] {
-  // Parses entries like: p-abc;dur=12.3, db;dur=4
-  const out: number[] = [];
-  for (const part of header.split(',')) {
-    const m = part.match(/(?:^|;)\s*dur\s*=\s*([0-9]+(?:\.[0-9]+)?)/i);
-    if (m) {
-      const v = Number(m[1]);
-      if (Number.isFinite(v)) out.push(v);
-    }
+export interface ServerTimingEntry { name: string; dur: number | null; }
+
+export function parseServerTimingEntries(header: string): ServerTimingEntry[] {
+  // Parses entries like: p-abc;dur=12.3, db;desc="x";dur=4
+  const out: ServerTimingEntry[] = [];
+  for (const raw of header.split(',')) {
+    const part = raw.trim();
+    if (!part) continue;
+    const nameMatch = part.match(/^([^;=\s]+)/);
+    const name = nameMatch?.[1] ?? '';
+    const durMatch = part.match(/(?:^|;)\s*dur\s*=\s*([0-9]+(?:\.[0-9]+)?)/i);
+    const dur = durMatch?.[1] != null ? Number(durMatch[1]) : null;
+    out.push({ name, dur: Number.isFinite(dur as number) ? (dur as number) : null });
   }
   return out;
+}
+
+export function parseServerTimingDurations(header: string): number[] {
+  return parseServerTimingEntries(header)
+    .map((e) => e.dur)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+}
+
+export function summarizeServerTimingEntries(headers: string[]): {
+  entryNames: string[];
+  platformCallCount: number;
+  platformReplyCallCount: number;
+  platformKvCallCount: number;
+  platformDurMs: number;
+} {
+  const names: string[] = [];
+  let platformCallCount = 0;
+  let platformReplyCallCount = 0;
+  let platformKvCallCount = 0;
+  let platformDurMs = 0;
+  for (const h of headers) {
+    for (const e of parseServerTimingEntries(h)) {
+      if (!e.name) continue;
+      names.push(e.name);
+      if (e.name.startsWith('p-')) {
+        platformCallCount++;
+        if (e.dur !== null) platformDurMs += e.dur;
+        if (/repl/i.test(e.name)) platformReplyCallCount++;
+        if (/kv|store-kv/i.test(e.name)) platformKvCallCount++;
+      }
+    }
+  }
+  return { entryNames: names, platformCallCount, platformReplyCallCount, platformKvCallCount, platformDurMs };
 }
 
 export function sum(nums: number[]): number { return nums.reduce((a,b)=>a+b,0); }

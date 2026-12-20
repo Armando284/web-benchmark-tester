@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import { NetworkCollector, diffNetworkSummary, summarizeEndpoint, sum } from '../collectors/network.js';
+import { NetworkCollector, diffNetworkSummary, summarizeEndpoint, sum, summarizeServerTimingEntries } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { waitForNetworkQuiesce, readHistoryTotal } from '../browser/helpers.js';
@@ -126,6 +126,21 @@ export async function collectReplyCountAndQuiesce(opts: {
   metrics.push(metric('messageDurationMs', messagesReq.durationMs, 'ms', 'Sum of /messages request durations during action window', 'medium'));
   const msgStSum = sum(messagesReq.serverTimingDurationsMs);
   metrics.push(metric('messageServerTimingDurMs', messagesReq.serverTimingDurationsMs.length > 0 ? msgStSum : null, 'ms', 'Sum of parsed Server-Timing dur= values from /messages responses', messagesReq.serverTimingDurationsMs.length > 0 ? 'high' : 'low', messagesReq.serverTimingDurationsMs.length > 0 ? 'Parsed from Server-Timing header (e.g. p-*;dur=...).' : 'No Server-Timing dur values observed on /messages responses.'));
+  const msgServerTimingHeaders = messagesRecords.map(r => r.serverTiming).filter((v): v is string => typeof v === 'string' && v.length > 0);
+  const st = summarizeServerTimingEntries(msgServerTimingHeaders);
+  metrics.push(metric('messagePlatformCalls', msgServerTimingHeaders.length > 0 ? st.platformCallCount : null, 'count', 'Count of Server-Timing p-* entries on /messages responses (platform calls)', msgServerTimingHeaders.length > 0 ? 'high' : 'low', msgServerTimingHeaders.length > 0 ? 'Counts Server-Timing entries whose name starts with "p-".' : 'No Server-Timing header observed on /messages responses.'));
+  metrics.push(metric('messageReplyCountPlatformCalls', msgServerTimingHeaders.length > 0 ? st.platformReplyCallCount : null, 'count', 'Count of Server-Timing p-* entries containing "repl" on /messages responses', msgServerTimingHeaders.length > 0 ? 'high' : 'low', msgServerTimingHeaders.length > 0 ? 'Proxy for reply-count related platform calls; confirm names with --verbose raw header log.' : 'No Server-Timing header observed on /messages responses.'));
+  metrics.push(metric('messageKvPlatformCalls', msgServerTimingHeaders.length > 0 ? st.platformKvCallCount : null, 'count', 'Count of Server-Timing p-* entries containing "kv"/"store-kv" on /messages responses', msgServerTimingHeaders.length > 0 ? 'high' : 'low', msgServerTimingHeaders.length > 0 ? 'Proxy for KV/platform store calls; confirm names with --verbose raw header log.' : 'No Server-Timing header observed on /messages responses.'));
+  metrics.push(metric('messagePlatformTimeMs', msgServerTimingHeaders.length > 0 ? st.platformDurMs : null, 'ms', 'Sum of dur for Server-Timing p-* entries on /messages responses', msgServerTimingHeaders.length > 0 ? 'high' : 'low', msgServerTimingHeaders.length > 0 ? 'Sums dur of p-* platform call entries only.' : 'No Server-Timing header observed on /messages responses.'));
+  if (msgServerTimingHeaders.length > 0) {
+    notes.push(`Message Server-Timing entries: ${st.entryNames.join(', ') || '(none parsed)'}.`);
+    const g = globalThis as any;
+    if (!g.__benchPrintedServerTiming && (process.env.BENCHMARK_VERBOSE === '1' || process.argv.includes('--verbose'))) {
+      g.__benchPrintedServerTiming = true;
+      console.log('[verbose] /api/messages Server-Timing raw headers:', msgServerTimingHeaders);
+      console.log('[verbose] /api/messages Server-Timing parsed names:', st.entryNames);
+    }
+  }
 
   const historyTotal = await readHistoryTotal(opts.page, opts.config.selectors);
   metrics.push(metric('historyTotalMessages', historyTotal, 'count', 'Text/attribute-derived count from selectors.historyTotal (if configured)', historyTotal === null ? 'low' : 'medium', historyTotal === null ? 'selectors.historyTotal not configured or not found.' : 'App-reported total; preferred over DOM node/message count in virtualized lists.'));
