@@ -11,6 +11,8 @@ interface ReqInfo {
   failed?: boolean;
   status?: number;
   serverTiming?: string;
+  serverTimingFromResponse?: string;
+  serverTimingFromExtraInfo?: string;
   mimeType?: string;
   wallTimeMs: number;
   ignored?: boolean;
@@ -71,7 +73,9 @@ export class NetworkCollector {
         const headers = e.response?.headers ?? {};
         // CDP lowercases header names in some cases; normalize lookup
         const st = headers['server-timing'] ?? headers['Server-Timing'] ?? headers['serverTiming'];
-        if (typeof st === 'string') r.serverTiming = st;
+        if (typeof st === 'string') r.serverTimingFromResponse = st;
+        const chosen = r.serverTimingFromExtraInfo ?? r.serverTimingFromResponse;
+        if (chosen !== undefined) r.serverTiming = chosen;
       }
       this.markActivity(e.response?.url ?? this.requests.get(e.requestId)?.url ?? '');
     });
@@ -80,8 +84,9 @@ export class NetworkCollector {
       const headers = e.headers ?? {};
       const st = headers['server-timing'] ?? headers['Server-Timing'] ?? headers['serverTiming'];
       if (r && typeof st === 'string') {
-        // ExtraInfo carries actual network headers; prefer/merge when present.
-        r.serverTiming = r.serverTiming ? `${r.serverTiming}, ${st}` : st;
+        // ExtraInfo carries actual network headers; prefer it (do not concatenate duplicates).
+        r.serverTimingFromExtraInfo = st;
+        r.serverTiming = st;
       }
     });
     cdp.on('Network.loadingFinished', (e: any) => {
@@ -233,31 +238,41 @@ export function parseServerTimingDurations(header: string): number[] {
     .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
 }
 
-export function summarizeServerTimingEntries(headers: string[]): {
+export interface ServerTimingSummary {
   entryNames: string[];
   platformCallCount: number;
-  platformReplyCallCount: number;
-  platformKvCallCount: number;
+  perMessageReplyCalls: number;
+  counterKvCalls: number;
+  otherKvCalls: number;
+  commentListCalls: number;
+  otherCalls: number;
   platformDurMs: number;
-} {
+}
+
+export function summarizeServerTimingEntries(headers: string[]): ServerTimingSummary {
   const names: string[] = [];
   let platformCallCount = 0;
-  let platformReplyCallCount = 0;
-  let platformKvCallCount = 0;
+  let perMessageReplyCalls = 0;
+  let counterKvCalls = 0;
+  let otherKvCalls = 0;
+  let commentListCalls = 0;
+  let otherCalls = 0;
   let platformDurMs = 0;
   for (const h of headers) {
     for (const e of parseServerTimingEntries(h)) {
       if (!e.name) continue;
       names.push(e.name);
-      if (e.name.startsWith('p-')) {
-        platformCallCount++;
-        if (e.dur !== null) platformDurMs += e.dur;
-        if (/repl/i.test(e.name)) platformReplyCallCount++;
-        if (/kv|store-kv/i.test(e.name)) platformKvCallCount++;
-      }
+      if (!e.name.startsWith('p-')) continue;
+      platformCallCount++;
+      if (e.dur !== null) platformDurMs += e.dur;
+      if (/^p-comments-id-replies(-\d+)?$/.test(e.name)) { perMessageReplyCalls++; continue; }
+      if (/^p-store-kv-klack-3Areplies-3A/.test(e.name)) { counterKvCalls++; continue; }
+      if (/^p-comments(-\d+)?$/.test(e.name)) { commentListCalls++; continue; }
+      if (/^p-store-kv(-|$)/.test(e.name)) { otherKvCalls++; continue; }
+      otherCalls++;
     }
   }
-  return { entryNames: names, platformCallCount, platformReplyCallCount, platformKvCallCount, platformDurMs };
+  return { entryNames: names, platformCallCount, perMessageReplyCalls, counterKvCalls, otherKvCalls, commentListCalls, otherCalls, platformDurMs };
 }
 
 export function sum(nums: number[]): number { return nums.reduce((a,b)=>a+b,0); }

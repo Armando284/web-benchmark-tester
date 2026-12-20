@@ -16,13 +16,13 @@ const LOWER_IS_BETTER = new Set<string>([
   'networkQuiesceMs',
   'replyCountRequests','replyCountFailedRequests','replyCountTransferBytes','replyCountDurationMs','replyCountServerTimingDurMs',
   'messageRequests','messageFailedRequests','messageTransferBytes','messageDurationMs','messageServerTimingDurMs',
-  'messagePlatformCalls','messageReplyCountPlatformCalls','messageKvPlatformCalls','messagePlatformTimeMs',
+  'messagePlatformCalls','messagePerMessageReplyCalls','messageCounterKvCalls','messagePlatformTimeMs','totalPerMessageReplyCalls',
   'scrollMessageRequests','scrollMessageFailedRequests',
   'firstVisitTimeToFirstVisibleMessageMs','returnVisitTimeToFirstVisibleMessageMs','firstVisitTotalRequests','returnVisitTotalRequests','firstVisitTotalTransferBytes','returnVisitTotalTransferBytes',
   'cachedTimeToFirstVisibleMessageMs','cachedTimeToRenderingStableMs','cachedTotalRequests','cachedTotalTransferBytes',
 ]);
 const HIGHER_IS_BETTER = new Set<string>([
-  'fpsApprox','cacheBenefitMs',
+  'cacheBenefitMs',
 ]);
 const EQUAL_IS_BETTER = new Set<string>([
   'historyTotalMessages',
@@ -182,8 +182,8 @@ export function compareScenario(
     ...listMetricNames(optimizedIterations),
   ]);
   const metrics = [...names].sort().map((name) => compareMetric(name, baselineIterations, optimizedIterations));
-  const baselineFirst = baselineIterations.find(i => i.iteration === 1);
-  const optimizedFirst = optimizedIterations.find(i => i.iteration === 1);
+  const baselineFirst = [...baselineIterations].filter(i => i.iteration > 0).sort((a,b)=>a.iteration-b.iteration)[0];
+  const optimizedFirst = [...optimizedIterations].filter(i => i.iteration > 0).sort((a,b)=>a.iteration-b.iteration)[0];
   return {
     scenario,
     metrics,
