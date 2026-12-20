@@ -1,4 +1,4 @@
-import { clickConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, resolveScrollSelector } from '../browser/helpers.js';
+import { clickConversation, waitForConversationChange, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, resolveScrollSelector, stableDeltaMs } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary, summarizeEndpoint } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -20,6 +20,7 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
     const tFirst = Date.now();
     const stable = await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 1500, timeoutMs: Math.min(config.timeoutMs, 30000) });
+    const stableMs = stableDeltaMs(t0, stable.lastChangeWallMs, stable.stable);
 
     // scroll to exercise rendering of large history
     const scrollSelector = await resolveScrollSelector(ctx.page, config.selectors);
@@ -41,8 +42,7 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     const msgCount = await countAllMessages(ctx.page, config.selectors);
 
     result.metrics.push(metric('timeToFirstVisibleMessageMs', tFirst - t0, 'ms', 'Date.now delta click->first visible message', 'high'));
-    const stableDeltaMs = stable.stable ? Math.max(0, (Date.now() - t0) - 1500) : null;
-    result.metrics.push(metric('timeToRenderingStableMs', stableDeltaMs, 'ms', 'Date.now delta click->last message-count change before quiet window (proxy)', stable.stable ? 'medium' : 'low', 'Stability proxy (message count unchanged for 1.5s). Reported as last-change time (quiet window subtracted), not proof of full history load.'));
+    result.metrics.push(metric('timeToRenderingStableMs', stableMs, 'ms', 'Date.now delta click->last observed message-count change (proxy)', stable.stable ? (config.selectors.messageSkeleton ? 'medium' : 'low') : 'low', 'Stability proxy: message count unchanged for 1.5s (200ms poll). Excludes quiet window. Weak for virtualized lists; use timeToFirstVisibleMessageMs as primary signal.'));
     result.metrics.push(metric('messagesRendered', msgCount, 'count', 'message selector count', 'high'));
     result.metrics.push(metric('totalRequests', netDelta.totalRequests, 'count', 'CDP network delta', 'high'));
     result.metrics.push(metric('totalTransferBytes', netDelta.totalTransferBytes, 'bytes', 'CDP transfer bytes delta', 'medium'));
@@ -58,9 +58,7 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     for (const m of scroll.metrics) {
       result.metrics.push({ ...m, name: `scroll.${m.name}` });
     }
-    // also expose fpsApprox/dom node count friendly names if present
-    const fps = scroll.metrics.find(m => m.name === 'fpsApprox');
-    if (fps) result.metrics.push(metric('fpsApprox', fps.value, 'fps', fps.collectionMethod, 'estimated', fps.limitation));
+    // also expose friendly names if present
     const scrollDur = scroll.metrics.find(m => m.name === 'scrollOperationDurationMs');
     if (scrollDur) result.metrics.push(metric('scrollOperationDurationMs', scrollDur.value, 'ms', scrollDur.collectionMethod, scrollDur.reliability));
     const moved = scroll.metrics.find(m=>m.name==='scrollMovedPx')?.value ?? null;
@@ -77,6 +75,7 @@ export async function runLargeConversation(ctx: ScenarioContext, config: Benchma
     result.metrics.push(...extra.metrics);
     notes.push(`Large conversation: index=${conversationIndex}${conversationName ? ` name=${conversationName}` : ''}, scroll steps: ${scrollSteps} (upward).`);
     notes.push(`Rendering stability: ${stable.stable ? 'stable' : 'timed out'} (count ${stable.messageCount}, waited ${stable.waitedMs}ms).`);
+    if (!config.selectors.messageSkeleton) notes.push('messageSkeleton selector not configured; stability proxy may include skeleton-to-content transitions as stable.');
     notes.push('Scroll metrics are approximate (rAF-based), not compositor-ground-truth FPS.');
     notes.push('For virtualized histories, prefer historyTotalMessages over DOM/message node counts.');
     notes.push(`Scroll window /messages requests: ${scrollMessages.count} (failed ${scrollMessages.failed}).`);

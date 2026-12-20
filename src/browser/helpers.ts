@@ -202,32 +202,37 @@ export async function waitForLoadingToClear(page: Page, selectors: SelectorConfi
   }
 }
 
+export function stableDeltaMs(t0: number, lastChangeWallMs: number | null, stable: boolean): number | null {
+  if (!stable || lastChangeWallMs === null) return null;
+  return Math.max(0, Math.round(lastChangeWallMs - t0));
+}
+
 /**
  * Waits for message rendering to "stabilize" as a proxy: message count unchanged for a quiet window.
  * This is explicitly a proxy, not proof of full load.
- * Returns lastChangeAtMs (performance.now when last count change was observed) so callers can
- * report time-to-stable without including the quiet window itself.
+ * Returns lastChangeWallMs (Date.now() from Node process when last count change was observed).
+ * Sampling resolution is ~200ms; do not treat as proof of full virtualized history load.
  */
-export async function waitForRenderingStable(page: Page, selectors: SelectorConfig, opts?: { quietMs?: number; timeoutMs?: number }): Promise<{ stable: boolean; messageCount: number; waitedMs: number; lastChangeAtMs: number | null }> {
+export async function waitForRenderingStable(page: Page, selectors: SelectorConfig, opts?: { quietMs?: number; timeoutMs?: number }): Promise<{ stable: boolean; messageCount: number; waitedMs: number; lastChangeWallMs: number | null }> {
   const quietMs = opts?.quietMs ?? 1000;
   const timeoutMs = opts?.timeoutMs ?? 15000;
   const start = Date.now();
   let lastCount = -1;
   let lastChange = Date.now();
-  let lastChangeAtMs: number | null = null;
+  let lastChangeWallMs: number | null = null;
   while (Date.now() - start < timeoutMs) {
     const count = await countAllMessages(page, selectors).catch(() => -1);
     if (count !== lastCount) {
       lastCount = count;
       lastChange = Date.now();
-      lastChangeAtMs = await page.evaluate(() => performance.now());
+      lastChangeWallMs = Date.now();
     }
     if (Date.now() - lastChange >= quietMs) {
-      return { stable: true, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start, lastChangeAtMs };
+      return { stable: true, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start, lastChangeWallMs };
     }
     await page.waitForTimeout(200);
   }
-  return { stable: false, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start, lastChangeAtMs };
+  return { stable: false, messageCount: Math.max(0, lastCount), waitedMs: Date.now() - start, lastChangeWallMs };
 }
 
 export async function getDomNodeCount(page: Page): Promise<number> {

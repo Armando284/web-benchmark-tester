@@ -6,6 +6,15 @@
 - Treat missing metrics as missing, not zero.
 - Prefer explicit, documented proxies over fabricated precision.
 
+## Baseline choice (Klack)
+- **Do not use the unversioned promoted URL (`/apps/klack/`) as the baseline** when measuring a specific fix/card. The promoted URL serves the currently promoted version and can lag far behind (verified: promoted was 0.29.108 on 2026-12-14, while the optimization under test was based on 0.29.177/0.29.178).
+- Comparing against promoted 0.29.108 mixes ~70 versions of unrelated changes and breaks selector assumptions (`[data-channel-row]`, `[data-testid='conversation-total']` do not exist in 0.29.108; `sidebar-scroll`, `message-list`, `article[data-message-id]`, `header h1`, `.klack-composer`, and `/api/messages` Server-Timing do exist).
+- For the reply-count KV card, use:
+  - baseline: `https://agi-dev.kaiban.io/apps/klack/0.29.177/` (published, same base as 0.29.178)
+  - optimized: `https://agi-dev.kaiban.io/apps/klack/0.29.178/`
+- A published version is served at `/apps/klack/<version>/` and talks to worker `/agi/klack/v/<version>/`. The unversioned app uses the promoted worker.
+- Re-run `pnpm auth:baseline` / `pnpm auth:optimized` after changing URLs so saved storage state matches each deployment origin/path.
+
 ## Run model
 - **Warm-up iterations**: executed before measured iterations to stabilize caches/JIT where appropriate. Warm-up results are not included in statistics.
 - **Measured iterations**: default 20.
@@ -26,7 +35,7 @@
 ### Open/switch/return conversation
 - `timeToFirstVisibleMessageMs`: click timestamp to first visible element matching configured message selector. **Proxy** for perceived message visibility.
 - `timeToLoadingClearedMs`: loading indicator hidden (if present). Not proof of full load.
-- `timeToRenderingStableMs`: last observed message-count change before quiet window (quiet window subtracted). **Proxy**; not proof all messages loaded.
+- `timeToRenderingStableMs`: last observed message-count change before the quiet window (quiet window subtracted, 200ms poll resolution). **Proxy/weak** for virtualized lists because mounted message count may barely change; **do not use as primary verdict**. Primary signal is `timeToFirstVisibleMessageMs`. Reliability is low when `messageSkeleton` is not configured.
 - `messagesRendered`: count of elements matching message selector (DOM/rendered window; informational for virtualized lists).
 - `historyTotalMessages`: app-reported total history count from `selectors.historyTotal` (preferred correctness/data metric).
 - Network/long-task deltas are measured over the action window.

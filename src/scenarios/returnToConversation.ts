@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange } from '../browser/helpers.js';
+import { clickConversation, waitForFirstVisibleMessage, waitForRenderingStable, countAllMessages, waitForConversationChange, stableDeltaMs } from '../browser/helpers.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
@@ -14,11 +14,11 @@ async function visit(ctx: ScenarioContext, config: BenchmarkConfig, index: numbe
   await waitForFirstVisibleMessage(ctx.page, config.selectors, config.timeoutMs);
   const tFirst = Date.now();
   const stable = await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 800, timeoutMs: Math.min(config.timeoutMs, 15000) });
-  const tStable = Date.now();
+  const stableMs = stableDeltaMs(t0, stable.lastChangeWallMs, stable.stable);
   const netDelta = diffNetworkSummary(ctx.network.snapshot(), beforeNet);
   const ltDelta = await collectLongTaskDelta(ctx.page, beforeLt, '');
   const msgs = await countAllMessages(ctx.page, config.selectors);
-  return { tFirst: tFirst - t0, tStable: tStable - t0, stable, netDelta, ltDelta, msgs };
+  return { tFirst: tFirst - t0, tStableMs: stableMs, stable, netDelta, ltDelta, msgs };
 }
 
 export async function runReturnToConversation(ctx: ScenarioContext, config: BenchmarkConfig) {
@@ -56,6 +56,7 @@ export async function runReturnToConversation(ctx: ScenarioContext, config: Benc
 
     notes.push(`Visited ${firstIndex} (first), then ${secondIndex}, then returned to ${firstIndex}.`);
     notes.push(`First stable=${first.stable.stable}, return stable=${second.stable.stable}.`);
+    if (!config.selectors.messageSkeleton) notes.push('messageSkeleton selector not configured; stability proxy may include skeleton-to-content transitions as stable.');
     notes.push('Cache benefit is inferred from timing/request deltas; no app instrumentation was used.');
     result.network = second.netDelta;
     result.notes = notes;

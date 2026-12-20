@@ -1,4 +1,4 @@
-import { clickConversation, waitForFirstVisibleMessage, waitForLoadingToClear, waitForRenderingStable, countAllMessages, waitForConversationChange } from '../browser/helpers.js';
+import { clickConversation, waitForFirstVisibleMessage, waitForLoadingToClear, waitForRenderingStable, countAllMessages, waitForConversationChange, stableDeltaMs } from '../browser/helpers.js';
 import { collectMemoryMetrics } from '../collectors/memory.js';
 import { diffNetworkSummary } from '../collectors/network.js';
 import { collectLongTaskDelta, snapshotLongTaskCount } from '../collectors/long-tasks.js';
@@ -26,6 +26,7 @@ export async function runOpenConversation(ctx: ScenarioContext, config: Benchmar
     const tLoadingCleared = Date.now();
 
     const stable = await waitForRenderingStable(ctx.page, config.selectors, { quietMs: 1000, timeoutMs: Math.min(config.timeoutMs, 15000) });
+    const stableMs = stableDeltaMs(t0, stable.lastChangeWallMs, stable.stable);
 
     const extra = await collectReplyCountAndQuiesce({ page: ctx.page, config, network: ctx.network, actionStartWallMs });
     const afterNet = ctx.network.snapshot();
@@ -36,9 +37,7 @@ export async function runOpenConversation(ctx: ScenarioContext, config: Benchmar
 
     result.metrics.push(metric('timeToFirstVisibleMessageMs', tFirst - t0, 'ms', 'Date.now delta from click to first visible message selector', 'high', 'Uses configured message selector; skeletons matching selector would be counted as messages.'));
     result.metrics.push(metric('timeToLoadingClearedMs', loading.cleared && !loading.skipped ? (tLoadingCleared - t0) : null, 'ms', 'Date.now delta from click to loading indicator hidden', loading.skipped ? 'low' : (loading.cleared ? 'medium' : 'low'), loading.skipped ? 'No loading indicator selector configured; metric omitted.' : (loading.cleared ? 'Loading indicator selector may not represent full data load.' : 'Loading indicator not observed or did not clear.')));
-    // lastChangeAtMs is a performance.now() timestamp; compute relative to click using Date.now baseline.
-    const stableDeltaMs = stable.stable ? Math.max(0, (Date.now() - t0) - 1000 /* quietMs */) : null;
-    result.metrics.push(metric('timeToRenderingStableMs', stableDeltaMs, 'ms', 'Date.now delta click->last message-count change before quiet window (proxy)', stable.stable ? 'medium' : 'low', 'Stability proxy (message count unchanged for quiet window). Reported as last change time (quiet window subtracted), not proof of full load.'));
+    result.metrics.push(metric('timeToRenderingStableMs', stableMs, 'ms', 'Date.now delta click->last observed message-count change (proxy)', stable.stable ? (config.selectors.messageSkeleton ? 'medium' : 'low') : 'low', 'Stability proxy: message count unchanged for quiet window (200ms poll). Excludes quiet window. Weak for virtualized lists where mounted count changes little; use timeToFirstVisibleMessageMs as primary signal.'));
     result.metrics.push(metric('messagesRendered', msgCount, 'count', 'document.querySelectorAll(message selector).length', 'high'));
     result.metrics.push(metric('totalRequests', netDelta.totalRequests, 'count', 'CDP Network delta during action', 'high'));
     result.metrics.push(metric('failedRequests', netDelta.failedRequests, 'count', 'CDP Network delta during action', 'high'));
@@ -49,6 +48,7 @@ export async function runOpenConversation(ctx: ScenarioContext, config: Benchmar
 
     notes.push(`Conversation index: ${idx}${name ? ` (${name})` : ''}.`);
     notes.push(`Rendering stability: ${stable.stable ? 'stable' : 'timed out waiting for stability'} (last count ${stable.messageCount}, waited ${stable.waitedMs}ms).`);
+    if (!config.selectors.messageSkeleton) notes.push('messageSkeleton selector not configured; stability proxy may include skeleton-to-content transitions as stable.');
     notes.push('Completion uses visible message selector + stability proxy; not a direct app signal.');
     result.network = netDelta;
     result.notes = notes;
