@@ -299,7 +299,7 @@ function primaryReplyMetric(comparison: ComparisonResult): string {
       lines.push(`${humanScenario(sc.scenario)}: ${m.baseline?.median ?? 'n/a'} -> ${m.optimized?.median ?? 'n/a'} (${m.percentChange == null ? 'n/a' : `${m.percentChange.toFixed(2)}%`})`);
     }
   }
-  return lines.length ? lines.join(' | ') : 'n/d (sin Server-Timing en /messages o /reply-counts).';
+  return lines.length ? lines.join('<br>') : 'n/d (sin Server-Timing en /messages o /reply-counts).';
 }
 
 function renderFirstMeasuredTable(comparison: ComparisonResult): string {
